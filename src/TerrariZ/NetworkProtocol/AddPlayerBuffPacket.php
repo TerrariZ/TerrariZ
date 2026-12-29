@@ -51,6 +51,13 @@ final class AddPlayerBuffPacket implements PacketInterface
 
         $player->addBuff($buffType, $buffTime);
 
+        if ($player->hasSpawned()) {
+            $server->broadcastToPlayers(
+                PlayerBuffPacket::create($playerId, $player->getBuffs()),
+                $client
+            );
+        }
+
         echo "[PLAYER] Buff added for {$player->getName()}.\n";
         echo "[PLAYER] Buff ID: {$buffType}\n";
         echo "[PLAYER] Buff Time: {$buffTime}\n";

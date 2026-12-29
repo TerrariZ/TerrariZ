@@ -101,6 +101,10 @@ final class PlayerInfoPacket implements PacketInterface
             'consumableFlags' => $consumableFlags,
         ]);
 
+        if ($player->hasSpawned()) {
+            $server->broadcastToPlayers(self::create($player), $client);
+        }
+
         echo "[PLAYER] Player Info (#4) received."
             . PHP_EOL;
 

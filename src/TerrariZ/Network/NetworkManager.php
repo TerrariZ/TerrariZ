@@ -7,6 +7,8 @@ namespace TerrariZ\Network;
 use Socket;
 use RuntimeException;
 use Throwable;
+use TerrariZ\Command\CommandManager;
+use TerrariZ\Command\ConsoleManager;
 use TerrariZ\NetworkProtocol\PingPacket;
 use TerrariZ\Server\Server;
 use TerrariZ\Server\ServerConfig;
@@ -39,6 +41,7 @@ final class NetworkManager
     private array $activity = [];
 
     private bool $running = false;
+    private ?ConsoleManager $console = null;
 
     private int $nextClientId = 1;
 
@@ -66,6 +69,11 @@ final class NetworkManager
             . PHP_EOL;
 
         try {
+            try {
+                $this->console = new ConsoleManager(new CommandManager($this->server));
+            } catch (Throwable $exception) {
+                echo "[CONSOLE] Disabled: " . $exception->getMessage() . PHP_EOL;
+            }
             $this->mainLoop();
         } finally {
             $this->shutdown();
@@ -162,15 +170,15 @@ final class NetworkManager
 
             /*
              * Wait until a socket becomes ready.
-             * Timeout: 1 second.
+             * Timeout: 50 milliseconds for console/timer responsiveness.
              */
 
             $changed = @socket_select(
                 $read,
                 $write,
                 $except,
-                1,
-                0
+                0,
+                50000
             );
 
             if ($changed === false) {
@@ -226,6 +234,10 @@ final class NetworkManager
             }
 
             $this->maintainConnections();
+
+            if ($this->console?->poll()) {
+                $this->stop();
+            }
         }
     }
 
@@ -695,6 +707,7 @@ echo "[SYNC] Sent world time to client #"
 
     private function shutdown(): void
     {
+        $this->console?->close();
         foreach ($this->clients as $client) {
             $this->disconnectClient(
                 $client,

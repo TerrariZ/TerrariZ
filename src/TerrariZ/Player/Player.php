@@ -41,6 +41,8 @@ final class Player
 
     private float $positionX = 0.0;
     private float $positionY = 0.0;
+    private int $selectedItem = 0;
+    private string $zoneFlags = "\x00\x00\x00\x00\x00\x00";
 
 private int $spawnX = -1;
 private int $spawnY = -1;
@@ -405,6 +407,7 @@ public function setSpawnInfo(
     $this->spawnContext = $spawnContext;
 
     $this->spawned = true;
+    $this->setPosition(($spawnX * 16) - 2, ($spawnY * 16) - 42);
 }
 
 public function hasSpawned(): bool
@@ -542,4 +545,27 @@ public function getPositionY(): float
 {
     return $this->positionY;
 }
+
+    public function setSelectedItem(int $slot): void
+    {
+        $this->selectedItem = $slot;
+    }
+
+    public function getSelectedItem(): int
+    {
+        return $this->selectedItem;
+    }
+
+    public function setZoneFlags(string $flags): void
+    {
+        if (strlen($flags) !== 6) {
+            throw new \InvalidArgumentException('Invalid player zone flags.');
+        }
+        $this->zoneFlags = $flags;
+    }
+
+    public function getZoneFlags(): string
+    {
+        return $this->zoneFlags;
+    }
 }

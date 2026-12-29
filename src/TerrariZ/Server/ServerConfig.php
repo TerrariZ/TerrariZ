@@ -16,7 +16,7 @@ final class ServerConfig
 
     public const SERVER_PORT = 7777;
 
-    public const MAX_PLAYERS = 256;
+    public const MAX_PLAYERS = 255;
 
     /*
     |--------------------------------------------------------------------------

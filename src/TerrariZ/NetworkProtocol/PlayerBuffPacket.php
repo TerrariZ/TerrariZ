@@ -7,6 +7,7 @@ namespace TerrariZ\NetworkProtocol;
 use TerrariZ\Network\PacketInterface;
 use TerrariZ\Network\PacketReader;
 use TerrariZ\Network\ClientSession;
+use TerrariZ\Network\Packet;
 use TerrariZ\Server\Server;
 
 final class PlayerBuffPacket implements PacketInterface
@@ -51,9 +52,26 @@ final class PlayerBuffPacket implements PacketInterface
         // Synchronize the complete buff list.
         $player->setBuffs($buffs);
 
+        if ($player->hasSpawned()) {
+            $server->broadcastToPlayers(self::create($playerId, $buffs), $client);
+        }
+
         echo "[PLAYER] Buffs updated for {$player->getName()}.\n";
         echo "[PLAYER] Active buffs: " . count($buffs) . "\n";
         echo "[PLAYER] Buff IDs: "
             . implode(', ', $buffs) . "\n";
+    }
+
+    public static function create(int $playerId, array $buffs): Packet
+    {
+        $payload = pack('C', $playerId);
+
+        foreach ($buffs as $buff) {
+            if ($buff > 0 && $buff <= 65535) {
+                $payload .= pack('v', $buff);
+            }
+        }
+
+        return new Packet(50, $payload . pack('v', 0));
     }
 }

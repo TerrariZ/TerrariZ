@@ -1,14 +1,24 @@
 <?php
 
+declare(strict_types=1);
+
 namespace TerrariZ\NetworkProtocol;
 
-final class DisconnectPacket implements Packet {
+use TerrariZ\Network\Packet;
+use TerrariZ\Network\PacketWriter;
+use TerrariZ\Utils\NetworkText;
 
-/*
-Disconnect [2]
-Server -> Client
-Size	Description	Type	Notes
-?	Reason	NetworkText	-
-*/
+final class DisconnectPacket
+{
+    public static function getId(): int
+    {
+        return 2;
+    }
 
+    public static function create(string $reason): Packet
+    {
+        $writer = new PacketWriter();
+        NetworkText::literal($reason)->write($writer);
+        return $writer->toPacket(self::getId());
+    }
 }
