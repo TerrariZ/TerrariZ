@@ -82,8 +82,8 @@ TerrariZ communicates directly with vanilla Terraria clients through the native 
 
 ### Gameplay
 
-- [ ] Complete tile synchronisation
-- [ ] Tile placement and destruction
+- [x] Complete tile synchronisation (Partial)
+- [x] Tile placement and destruction (Partial)
 - [ ] Dropped item management
 - [ ] Item pickup synchronisation
 - [ ] Item physics
@@ -103,8 +103,8 @@ TerrariZ communicates directly with vanilla Terraria clients through the native 
 
 ### Extensibility
 
-- [ ] Plugin API
-- [ ] Event-driven architecture
+- [x] Plugin API
+- [x] Event-driven architecture
 - [ ] Custom commands
 - [ ] Permission management
 - [ ] Custom gameplay mechanics
