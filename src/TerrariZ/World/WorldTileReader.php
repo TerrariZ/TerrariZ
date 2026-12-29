@@ -1,0 +1,378 @@
+<?php
+
+declare(strict_types=1);
+
+namespace TerrariZ\World;
+
+use RuntimeException;
+
+final class WorldTileReader
+{
+    public static function read(
+        WorldFileReader $reader,
+        WorldFileHeader $header,
+        WorldMetadata $metadata
+    ): WorldTileStorage {
+
+        if ($header->version !== 329) {
+            throw new RuntimeException(
+                "Unsupported tile format: {$header->version}"
+            );
+        }
+
+        $sections = $header->sectionPointers;
+
+        if (!isset($sections[1], $sections[2])) {
+            throw new RuntimeException(
+                'World tile section pointers are missing.'
+            );
+        }
+
+        $sectionStart = $sections[1];
+        $sectionEnd = $sections[2];
+
+        $width = $metadata->width;
+        $height = $metadata->height;
+
+        $sectionLength = $sectionEnd - $sectionStart;
+
+        if (
+            $sectionStart < 0
+            || $sectionEnd > $reader->getLength()
+            || $sectionLength <= 0
+            || $width <= 0
+            || $height <= 0
+            || $width > $sectionLength
+        ) {
+            throw new RuntimeException(
+                'Invalid world tile section or dimensions.'
+            );
+        }
+
+        // Isolate the tile section so malformed tiles
+        // cannot consume data from subsequent sections.
+        $reader->seek($sectionStart);
+
+        $tileData = $reader->readBytes($sectionLength);
+
+        $tileReader = new WorldFileReader($tileData);
+
+        $columnOffsets = [];
+
+        $totalTiles = 0;
+        $activeTiles = 0;
+        $wallTiles = 0;
+        $liquidTiles = 0;
+        $totalRuns = 0;
+
+        echo "[WORLD] Initialising tile reader...\n";
+        echo "[WORLD] Width: {$width}\n";
+        echo "[WORLD] Height: {$height}\n";
+        echo "[WORLD] Tile Section Start: {$sectionStart}\n";
+        echo "[WORLD] Tile Section End: {$sectionEnd}\n";
+        echo "[WORLD] Tile Section Size: {$sectionLength} bytes\n";
+
+        // Terraria stores tiles column by column.
+        for ($x = 0; $x < $width; $x++) {
+
+            $columnOffsets[$x] = $tileReader->getOffset();
+
+            $y = 0;
+
+            while ($y < $height) {
+
+                $tileOffset = $tileReader->getOffset();
+
+                try {
+                    [$tile, $runLength] = self::readRun(
+                        $tileReader,
+                        $header->tileFrameImportant
+                    );
+
+                    if ($runLength > $height - $y) {
+                        throw new RuntimeException(
+                            "Tile run exceeds column height."
+                        );
+                    }
+
+                } catch (RuntimeException $exception) {
+
+                    $absoluteOffset =
+                        $sectionStart + $tileOffset;
+
+                    throw new RuntimeException(
+                        "Tile decoding failed at X={$x}, Y={$y}, "
+                        . "file offset={$absoluteOffset}: "
+                        . $exception->getMessage(),
+                        0,
+                        $exception
+                    );
+                }
+
+                $totalRuns++;
+                $totalTiles += $runLength;
+
+                if ($tile->isActive()) {
+                    $activeTiles += $runLength;
+                }
+
+                if ($tile->hasWall()) {
+                    $wallTiles += $runLength;
+                }
+
+                if ($tile->hasLiquid()) {
+                    $liquidTiles += $runLength;
+                }
+
+                $y += $runLength;
+            }
+
+            // Print progress every 500 columns.
+            if (
+                ($x + 1) % 500 === 0
+                || $x + 1 === $width
+            ) {
+                $percent = round(
+                    (($x + 1) / $width) * 100,
+                    2
+                );
+
+                echo "[TILES] Loaded "
+                    . ($x + 1)
+                    . "/{$width} columns "
+                    . "({$percent}%)\n";
+            }
+        }
+
+        // Final sentinel for the last column.
+        $columnOffsets[$width] =
+            $tileReader->getOffset();
+
+        if ($totalTiles !== $width * $height) {
+            throw new RuntimeException(
+                "Unexpected tile count: {$totalTiles}"
+            );
+        }
+
+        if ($tileReader->getOffset() !== $sectionLength) {
+            throw new RuntimeException(
+                'Tile section boundary mismatch. '
+                . "Expected {$sectionLength} bytes, read "
+                . $tileReader->getOffset()
+                . ' bytes.'
+            );
+        }
+
+        echo "[SUCCESS] Tile section validated.\n";
+
+        return new WorldTileStorage(
+            $width,
+            $height,
+            $tileData,
+            $columnOffsets,
+            $header->tileFrameImportant,
+            $totalRuns,
+            $activeTiles,
+            $wallTiles,
+            $liquidTiles
+        );
+    }
+
+    // ==============================
+    // Individual Tile Run
+    // ==============================
+
+    /**
+     * Decode one tile record and its vertical run.
+     *
+     * @return array{0: WorldTile, 1: int}
+     */
+    public static function readRun(
+        WorldFileReader $reader,
+        array $tileFrameImportant
+    ): array {
+
+        // Variable-length tile headers.
+        $header1 = $reader->readByte();
+
+        $header2 = ($header1 & 0x01) !== 0
+            ? $reader->readByte()
+            : 0;
+
+        $header3 = ($header2 & 0x01) !== 0
+            ? $reader->readByte()
+            : 0;
+
+        $header4 = ($header3 & 0x01) !== 0
+            ? $reader->readByte()
+            : 0;
+
+        // Default tile properties.
+        $tileType = null;
+        $wallType = 0;
+
+        $frameX = null;
+        $frameY = null;
+
+        $tileColor = 0;
+        $wallColor = 0;
+
+        $liquidType = WorldTile::LIQUID_NONE;
+        $liquidAmount = 0;
+
+        // ==============================
+        // Tile Type
+        // ==============================
+
+        if (($header1 & 0x02) !== 0) {
+
+            $tileType = ($header1 & 0x20) !== 0
+                ? $reader->readUInt16()
+                : $reader->readByte();
+
+            if (!array_key_exists(
+                $tileType,
+                $tileFrameImportant
+            )) {
+                throw new RuntimeException(
+                    "Unknown tile frame entry: {$tileType}"
+                );
+            }
+
+            // Frame-important tiles contain frame X/Y.
+            if ($tileFrameImportant[$tileType]) {
+                $frameX = $reader->readInt16();
+                $frameY = $reader->readInt16();
+            }
+
+            // Tile paint.
+            if (($header3 & 0x08) !== 0) {
+                $tileColor = $reader->readByte();
+            }
+        }
+
+        // ==============================
+        // Wall
+        // ==============================
+
+        if (($header1 & 0x04) !== 0) {
+
+            $wallType = $reader->readByte();
+
+            if (($header3 & 0x10) !== 0) {
+                $wallColor = $reader->readByte();
+            }
+        }
+
+        // ==============================
+        // Liquids
+        // ==============================
+
+        $liquidType = ($header1 >> 3) & 0x03;
+
+        if ($liquidType !== WorldTile::LIQUID_NONE) {
+
+            $liquidAmount = $reader->readByte();
+
+            if (($header3 & 0x80) !== 0) {
+                $liquidType = WorldTile::LIQUID_SHIMMER;
+            }
+        }
+
+        // ==============================
+        // Extended Wall ID
+        // ==============================
+
+        if (($header3 & 0x40) !== 0) {
+
+            $wallType |= $reader->readByte() << 8;
+        }
+
+        // ==============================
+        // Wires
+        // ==============================
+
+        $wireMask = 0;
+
+        if (($header2 & 0x02) !== 0) {
+            $wireMask |= WorldTile::WIRE_RED;
+        }
+
+        if (($header2 & 0x04) !== 0) {
+            $wireMask |= WorldTile::WIRE_BLUE;
+        }
+
+        if (($header2 & 0x08) !== 0) {
+            $wireMask |= WorldTile::WIRE_GREEN;
+        }
+
+        if (($header3 & 0x20) !== 0) {
+            $wireMask |= WorldTile::WIRE_YELLOW;
+        }
+
+        // ==============================
+        // Tile Shape
+        // ==============================
+
+        $shape = ($header2 >> 4) & 0x07;
+
+        // ==============================
+        // Actuators
+        // ==============================
+
+        $actuator = ($header3 & 0x02) !== 0;
+        $inactive = ($header3 & 0x04) !== 0;
+
+        // ==============================
+        // Coatings
+        // ==============================
+
+        $invisibleBlock = ($header4 & 0x02) !== 0;
+        $invisibleWall = ($header4 & 0x04) !== 0;
+
+        $fullBrightBlock = ($header4 & 0x08) !== 0;
+        $fullBrightWall = ($header4 & 0x10) !== 0;
+
+        // ==============================
+        // Run-Length Encoding
+        // ==============================
+
+        $rleType = ($header1 >> 6) & 0x03;
+
+        $additionalTiles = match ($rleType) {
+            0 => 0,
+            1 => $reader->readByte(),
+            2, 3 => $reader->readInt16(),
+        };
+
+        if ($additionalTiles < 0) {
+            throw new RuntimeException(
+                "Invalid tile RLE count: {$additionalTiles}"
+            );
+        }
+
+        $tile = new WorldTile(
+            tileType: $tileType,
+            wallType: $wallType,
+            frameX: $frameX,
+            frameY: $frameY,
+            tileColor: $tileColor,
+            wallColor: $wallColor,
+            liquidType: $liquidType,
+            liquidAmount: $liquidAmount,
+            shape: $shape,
+            wireMask: $wireMask,
+            actuator: $actuator,
+            inactive: $inactive,
+            invisibleBlock: $invisibleBlock,
+            invisibleWall: $invisibleWall,
+            fullBrightBlock: $fullBrightBlock,
+            fullBrightWall: $fullBrightWall
+        );
+
+        return [
+            $tile,
+            $additionalTiles + 1,
+        ];
+    }
+}

@@ -1,0 +1,45 @@
+<?php
+
+declare(strict_types=1);
+
+namespace TerrariZ\NetworkProtocol;
+
+use TerrariZ\Network\PacketInterface;
+use TerrariZ\Network\PacketReader;
+use TerrariZ\Network\ClientSession;
+use TerrariZ\Server\Server;
+
+final class PlayerManaPacket implements PacketInterface
+{
+    public static function getId(): int
+    {
+        return 42;
+    }
+
+    public function handle(
+        PacketReader $reader,
+        ClientSession $client,
+        Server $server
+    ): void {
+        $playerId = $reader->readByte();
+        $mana = $reader->readUInt16();
+        $maxMana = $reader->readUInt16();
+
+        if ($playerId !== $client->getPlayerSlot()) {
+            echo "[WARNING] Player Mana ID mismatch.\n";
+            return;
+        }
+
+        $player = $client->getPlayer();
+
+        if ($player === null) {
+            echo "[WARNING] Player Mana received before player creation.\n";
+            return;
+        }
+
+        $player->setMana($mana, $maxMana);
+
+        echo "[PLAYER] Mana updated for {$player->getName()}.\n";
+        echo "[PLAYER] Mana: {$mana}/{$maxMana}\n";
+    }
+}
