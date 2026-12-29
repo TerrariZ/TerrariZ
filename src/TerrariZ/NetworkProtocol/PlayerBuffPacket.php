@@ -25,14 +25,18 @@ final class PlayerBuffPacket implements PacketInterface
         $playerId = $reader->readByte();
 
         if ($playerId !== $client->getPlayerSlot()) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[WARNING] Player Buff ID mismatch.\n";
+            }
             return;
         }
 
         $player = $client->getPlayer();
 
         if ($player === null) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[WARNING] Player Buff received before player creation.\n";
+            }
             return;
         }
 
@@ -55,11 +59,12 @@ final class PlayerBuffPacket implements PacketInterface
         if ($player->hasSpawned()) {
             $server->broadcastToPlayers(self::create($playerId, $buffs), $client);
         }
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[PLAYER] Buffs updated for {$player->getName()}.\n";
         echo "[PLAYER] Active buffs: " . count($buffs) . "\n";
         echo "[PLAYER] Buff IDs: "
             . implode(', ', $buffs) . "\n";
+    }
     }
 
     public static function create(int $playerId, array $buffs): Packet

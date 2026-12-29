@@ -11,6 +11,7 @@ use TerrariZ\Server\Server;
 use TerrariZ\NetworkProtocol\FinishedConnectingPacket;
 use TerrariZ\Network\Packet;
 use TerrariZ\Player\Player;
+use TerrariZ\Event\Player\PlayerJoinEvent;
 
 final class SpawnPlayerPacket implements PacketInterface
 {
@@ -37,7 +38,9 @@ final class SpawnPlayerPacket implements PacketInterface
         $spawnContext = $reader->readByte();
 
         if ($playerId !== $client->getPlayerSlot()) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[WARNING] Player Spawn ID mismatch.\n";
+            }
             return;
         }
 
@@ -47,14 +50,18 @@ final class SpawnPlayerPacket implements PacketInterface
                 ClientSession::STATE_PLAYING,
             ], true)
         ) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[WARNING] Unauthenticated spawn request.\n";
+            }
             return;
         }
 
         $player = $client->getPlayer();
 
         if ($player === null) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[WARNING] Spawn received before player creation.\n";
+            }
             return;
         }
 
@@ -72,7 +79,9 @@ final class SpawnPlayerPacket implements PacketInterface
             || $spawnX >= $world->metadata->width
             || $spawnY >= $world->metadata->height
         ) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[WARNING] Invalid player spawn coordinates.\n";
+            }
             return;
         }
 
@@ -84,14 +93,18 @@ final class SpawnPlayerPacket implements PacketInterface
         ];
 
         if (!isset($contexts[$spawnContext])) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[WARNING] Invalid spawn context.\n";
+            }
             return;
         }
 
         $initialSpawn = !$player->hasSpawned();
 
         if ($initialSpawn && $spawnContext !== 1) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[WARNING] Invalid initial spawn context.\n";
+            }
             return;
         }
 
@@ -104,7 +117,7 @@ final class SpawnPlayerPacket implements PacketInterface
             $team,
             $spawnContext
         );
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[PLAYER] {$player->getName()} spawned.\n";
         echo "[PLAYER] Spawn X: {$spawnX}\n";
         echo "[PLAYER] Spawn Y: {$spawnY}\n";
@@ -113,17 +126,24 @@ final class SpawnPlayerPacket implements PacketInterface
         echo "[PLAYER] PvP Deaths: {$pvpDeaths}\n";
         echo "[PLAYER] Team: {$team}\n";
         echo "[PLAYER] Context: {$contexts[$spawnContext]}\n";
-
+}
         if ($initialSpawn) {
             $client->setState(ClientSession::STATE_PLAYING);
             $client->queuePacket(FinishedConnectingPacket::create());
 
             $server->synchronizePlayerJoin($client);
 
-            $message = NetModulePacket::createPlayerJoin($player->getName());
-            $server->broadcastToPlayers($message);
+            $event = new PlayerJoinEvent($player, $client);
+$server->getEventManager()->dispatch($event);
 
-            echo "[JOIN] {$player->getName()} joined the world.\n";
+if ($event->getMessage() !== null) {
+    $server->broadcastToPlayers(NetModulePacket::createChat(
+        NetModulePacket::SERVER_AUTHOR,
+        $event->getMessage(),
+        255, 85, 255
+    ));
+}
+
         } else {
             $server->broadcastToPlayers(self::create($player, $spawnContext), $client);
             $server->updatePlayerMovement($client, PlayerMovementPacket::createInitial($player));

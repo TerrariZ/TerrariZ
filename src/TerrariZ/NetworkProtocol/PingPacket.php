@@ -40,9 +40,10 @@ final class PingPacket implements PacketInterface
     $client->queuePacket(
         self::create()
     );
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
     echo "[PING] Responded to client #"
         . $client->getId()
         . PHP_EOL;
+}
 }
 }

@@ -39,11 +39,11 @@ final class RequestWorldDataPacket implements PacketInterface
                 'Request World Data packet contains unexpected data.'
             );
         }
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[WORLD] Client #{$client->getId()} "
             . "requested world data."
             . PHP_EOL;
-
+}
         $world = $server->getWorld();
 
         $packet = WorldInfoPacket::create(
@@ -52,7 +52,7 @@ final class RequestWorldDataPacket implements PacketInterface
 );
 
         $client->queuePacket($packet);
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[WORLD] Queued World Info (#7) "
             . "for client #{$client->getId()}."
             . PHP_EOL;
@@ -62,5 +62,6 @@ final class RequestWorldDataPacket implements PacketInterface
 
         echo "[WORLD] Packet Size: {$packet->getLength()}"
             . PHP_EOL;
+    }
     }
 }

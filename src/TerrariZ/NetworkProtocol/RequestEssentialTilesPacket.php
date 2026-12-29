@@ -55,16 +55,16 @@ final class RequestEssentialTilesPacket implements PacketInterface
             $server->getEssentialTileRequest($client)
             !== null
         ) {
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[WARNING] Duplicate essential tile request "
                 . "from client #{$client->getId()}."
                 . PHP_EOL;
-
+}
             return;
         }
 
         $world = $server->getWorld();
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[WORLD] Client #{$client->getId()} "
             . "requested essential tiles."
             . PHP_EOL;
@@ -83,13 +83,15 @@ final class RequestEssentialTilesPacket implements PacketInterface
         echo "[WORLD] Default Spawn Y: "
             . $world->getSpawnY()
             . PHP_EOL;
-
+}
         if (
             $spawnX !== -1
             && $spawnY !== -1
             && !$world->tiles->isInBounds($spawnX, $spawnY)
         ) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[WARNING] Requested spawn is outside world bounds.\n";
+            }
         }
 
         // No live portal system exists yet.
@@ -111,7 +113,7 @@ final class RequestEssentialTilesPacket implements PacketInterface
                 'sections' => $sections,
             ]
         );
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[WORLD] Total Sections X: "
             . WorldSectionPlanner::getSectionCountX($world)
             . PHP_EOL;
@@ -123,14 +125,14 @@ final class RequestEssentialTilesPacket implements PacketInterface
         echo "[WORLD] Essential Sections: "
             . count($sections)
             . PHP_EOL;
-
+}
         $totalTiles = 0;
 
         foreach ($sections as $section) {
 
             $totalTiles +=
                 $section['width'] * $section['height'];
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[SECTION] "
                 . "X: {$section['sectionX']} "
                 . "Y: {$section['sectionY']} "
@@ -139,14 +141,17 @@ final class RequestEssentialTilesPacket implements PacketInterface
                 . "| Size: {$section['width']}"
                 . "x{$section['height']}"
                 . PHP_EOL;
+}
         }
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[WORLD] Essential Tiles: {$totalTiles}"
             . PHP_EOL;
 
         echo "[SUCCESS] Essential tile request prepared.\n";
 
+
 echo "[WORLD] Beginning essential tile transmission.\n";
+}
 
 $server->sendEssentialTiles(
     $client,

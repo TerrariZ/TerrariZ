@@ -61,7 +61,7 @@ final class ServerConfig
     |--------------------------------------------------------------------------
     */
 
-    public const DEBUG_MODE = true;
+    public const DEBUG_MODE = false;
 
     public const LOG_PACKETS = true;
 }

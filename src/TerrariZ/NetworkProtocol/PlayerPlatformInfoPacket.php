@@ -27,14 +27,18 @@ final class PlayerPlatformInfoPacket implements PacketInterface
         $isHost = $reader->readBool();
 
         if ($playerId !== $client->getPlayerSlot()) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[WARNING] Player Platform ID mismatch.\n";
+            }
             return;
         }
 
         $player = $client->getPlayer();
 
         if ($player === null) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[WARNING] Player Platform Info received before player creation.\n";
+            }
             return;
         }
 
@@ -60,10 +64,11 @@ final class PlayerPlatformInfoPacket implements PacketInterface
             $platformIdentifier,
             $isHost
         );
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[PLAYER] Platform information updated for {$player->getName()}.\n";
         echo "[PLAYER] Platform: {$platformName} ({$platformId})\n";
         echo "[PLAYER] Platform Identifier: {$platformIdentifier}\n";
         echo "[PLAYER] Is Host: " . ($isHost ? 'Yes' : 'No') . "\n";
+}
     }
 }

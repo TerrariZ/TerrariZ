@@ -27,14 +27,18 @@ final class PlayerManaPacket implements PacketInterface
         $maxMana = $reader->readUInt16();
 
         if ($playerId !== $client->getPlayerSlot()) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[WARNING] Player Mana ID mismatch.\n";
+            }
             return;
         }
 
         $player = $client->getPlayer();
 
         if ($player === null) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[WARNING] Player Mana received before player creation.\n";
+            }
             return;
         }
 
@@ -46,9 +50,10 @@ final class PlayerManaPacket implements PacketInterface
                 $client
             );
         }
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[PLAYER] Mana updated for {$player->getName()}.\n";
         echo "[PLAYER] Mana: {$mana}/{$maxMana}\n";
+}
     }
 
     public static function create(

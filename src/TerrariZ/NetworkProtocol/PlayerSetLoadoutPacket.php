@@ -46,9 +46,10 @@ final class PlayerSetLoadoutPacket implements PacketInterface
         // 1 = Second loadout
         // 2 = Third loadout
         if ($loadoutId < 0 || $loadoutId > 2) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[LOADOUT] Invalid loadout ID {$loadoutId} "
                 . "from player {$playerId}.\n";
-
+            }
             return;
         }
 
@@ -63,12 +64,12 @@ final class PlayerSetLoadoutPacket implements PacketInterface
                 $playerId, $loadoutId, $accessoryVisibility
             ), $client);
         }
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[LOADOUT] Player {$playerId} "
             . "switched to loadout {$loadoutId} "
             . "| Accessory visibility: "
             . "{$accessoryVisibility}\n";
-
+}
         if ($reader->remaining() !== 0) {
              throw new RuntimeException('Unexpected trailing data in PlayerSetLoadoutPacket.');
         }

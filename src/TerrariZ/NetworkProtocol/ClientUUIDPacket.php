@@ -26,7 +26,9 @@ final class ClientUUIDPacket implements PacketInterface
         $player = $client->getPlayer();
 
         if ($player === null) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[WARNING] Client UUID received before player creation.\n";
+            }
             return;
         }
 
@@ -34,13 +36,16 @@ final class ClientUUIDPacket implements PacketInterface
             '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i',
             $uuid
         )) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[WARNING] Invalid client UUID received.\n";
+            }
             return;
         }
 
         $player->setUuid($uuid);
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[PLAYER] Client UUID received for {$player->getName()}.\n";
         echo "[PLAYER] UUID: {$uuid}\n";
+}
     }
 }

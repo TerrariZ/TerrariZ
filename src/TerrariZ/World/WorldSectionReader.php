@@ -27,9 +27,9 @@ final class WorldSectionReader
                 'Invalid world section count.'
             );
         }
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[WORLD] Loading remaining world sections...\n";
-
+}
         $chests = self::readSection(
             $reader,
             $pointers[2],
@@ -102,9 +102,9 @@ final class WorldSectionReader
             static fn (WorldFileReader $r): array =>
                 self::readFooter($r, $metadata)
         );
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[SUCCESS] All remaining world sections loaded.\n";
-
+}
         return new WorldSections(
             chests: $chests,
             signs: $signs,
@@ -149,10 +149,10 @@ final class WorldSectionReader
         $sectionReader = new WorldFileReader(
             $reader->readBytes($length)
         );
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[WORLD] Reading {$name} "
             . "({$length} bytes)...\n";
-
+}
         try {
 
             $result = $decoder($sectionReader);
@@ -181,9 +181,9 @@ final class WorldSectionReader
                 $exception
             );
         }
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[SUCCESS] {$name} section validated.\n";
-
+}
         return $result;
     }
 
@@ -280,9 +280,9 @@ final class WorldSectionReader
                 'items' => $items,
             ];
         }
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[CHESTS] Loaded: {$count}\n";
-
+}
         return $chests;
     }
 
@@ -314,9 +314,9 @@ final class WorldSectionReader
                 'y' => $reader->readInt32(),
             ];
         }
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[SIGNS] Loaded: {$count}\n";
-
+}
         return $signs;
     }
 
@@ -385,7 +385,7 @@ final class WorldSectionReader
                 'positionY' => $reader->readFloat(),
             ];
         }
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[NPC] Town NPCs: "
             . count($npcs) . "\n";
 
@@ -394,7 +394,7 @@ final class WorldSectionReader
 
         echo "[NPC] Shimmered NPCs: "
             . count($shimmeredNPCs) . "\n";
-
+}
         return [
             'npcs' => $npcs,
             'mobs' => $mobs,
@@ -489,9 +489,9 @@ final class WorldSectionReader
                 'data' => $data,
             ];
         }
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[ENTITIES] Loaded: {$count}\n";
-
+}
         return $entities;
     }
 
@@ -623,9 +623,9 @@ final class WorldSectionReader
                 'y' => $reader->readInt32(),
             ];
         }
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[WORLD] Pressure Plates: {$count}\n";
-
+}
         return $plates;
     }
 
@@ -656,9 +656,9 @@ final class WorldSectionReader
                 'homeY' => $reader->readInt32(),
             ];
         }
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[WORLD] NPC Housing Entries: {$count}\n";
-
+}
         return $housing;
     }
 
@@ -715,11 +715,11 @@ final class WorldSectionReader
         for ($i = 0; $i < $chatCount; $i++) {
             $chatted[] = $reader->readString();
         }
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[BESTIARY] Kill Entries: {$killCount}\n";
         echo "[BESTIARY] Seen Entries: {$seenCount}\n";
         echo "[BESTIARY] Chat Entries: {$chatCount}\n";
-
+}
         return [
             'kills' => $kills,
             'seen' => $seen,
@@ -774,10 +774,10 @@ final class WorldSectionReader
                 'value' => $value,
             ];
         }
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[CREATIVE] Powers Loaded: "
             . count($powers) . "\n";
-
+}
         return $powers;
     }
 
@@ -812,10 +812,10 @@ final class WorldSectionReader
                 "World footer ID mismatch: {$worldId}"
             );
         }
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[FOOTER] World Name: {$worldName}\n";
         echo "[FOOTER] World ID: {$worldId}\n";
-
+}
         return [
             'valid' => true,
             'worldName' => $worldName,

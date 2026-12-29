@@ -318,9 +318,12 @@ final class WorldTileStorage
         try {
             $this->decodeSingleTile($updated);
         } catch (RuntimeException $exception) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[WARNING] Tile record validation failed: "
+            
                 . $exception->getMessage()
                 . PHP_EOL;
+            }
             return false;
         }
 

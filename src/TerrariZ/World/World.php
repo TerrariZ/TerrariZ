@@ -16,9 +16,9 @@ final class World
     public static function load(string $path): self
     {
         $startTime = microtime(true);
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[WORLD] Loading world: {$path}\n";
-
+}
         $reader = WorldFileReader::fromFile($path);
 
         $header = WorldFileHeader::read($reader);
@@ -44,7 +44,7 @@ final class World
             microtime(true) - $startTime,
             2
         );
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[WORLD] Name: {$metadata->name}\n";
         echo "[WORLD] Dimensions: "
             . "{$metadata->width}x{$metadata->height}\n";
@@ -61,7 +61,7 @@ final class World
         echo "[WORLD] Loading Time: {$elapsed}s\n";
 
         echo "[SUCCESS] World {$metadata->name} loaded.\n";
-
+}
         return new self(
             $header,
             $metadata,

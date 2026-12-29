@@ -70,9 +70,10 @@ final class PlayerInfoPacket implements PacketInterface
         $player = $client->getPlayer();
 
         if ($player === null) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[PLAYER] Missing Player object."
                 . PHP_EOL;
-
+            }
             return;
         }
 
@@ -104,13 +105,13 @@ final class PlayerInfoPacket implements PacketInterface
         if ($player->hasSpawned()) {
             $server->broadcastToPlayers(self::create($player), $client);
         }
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[PLAYER] Player Info (#4) received."
             . PHP_EOL;
 
         echo "[PLAYER] {$name} | ID: {$playerId}"
             . PHP_EOL;
-
+}
         if ($reader->remaining() !== 0) {
             echo "[WARNING] Player Info has "
                 . $reader->remaining()

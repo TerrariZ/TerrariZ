@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace TerrariZ\World;
 
 use RuntimeException;
+use TerrariZ\Server\ServerConfig;
 
 final class WorldTileReader
 {
@@ -64,42 +65,37 @@ final class WorldTileReader
         $wallTiles = 0;
         $liquidTiles = 0;
         $totalRuns = 0;
+        $debug = ServerConfig::DEBUG_MODE === true;
+        $frameImportant = $header->tileFrameImportant;
+        $startedAt = hrtime(true);
 
-        echo "[WORLD] Initialising tile reader...\n";
-        echo "[WORLD] Width: {$width}\n";
-        echo "[WORLD] Height: {$height}\n";
-        echo "[WORLD] Tile Section Start: {$sectionStart}\n";
-        echo "[WORLD] Tile Section End: {$sectionEnd}\n";
-        echo "[WORLD] Tile Section Size: {$sectionLength} bytes\n";
+        if ($debug) {
+            echo "[WORLD] Initialising tile reader...\n";
+            echo "[WORLD] Width: {$width}\n";
+            echo "[WORLD] Height: {$height}\n";
+            echo "[WORLD] Tile Section Start: {$sectionStart}\n";
+            echo "[WORLD] Tile Section End: {$sectionEnd}\n";
+            echo "[WORLD] Tile Section Size: {$sectionLength} bytes\n";
+        }
 
-        // Terraria stores tiles column by column.
         for ($x = 0; $x < $width; $x++) {
-
             $columnOffsets[$x] = $tileReader->getOffset();
-
             $y = 0;
 
             while ($y < $height) {
-
                 $tileOffset = $tileReader->getOffset();
 
                 try {
-                    [$tile, $runLength] = self::readRun(
+                    [$runLength, $active, $hasWall, $hasLiquid] = self::scanRun(
                         $tileReader,
-                        $header->tileFrameImportant
+                        $frameImportant
                     );
 
                     if ($runLength > $height - $y) {
-                        throw new RuntimeException(
-                            "Tile run exceeds column height."
-                        );
+                        throw new RuntimeException('Tile run exceeds column height.');
                     }
-
                 } catch (RuntimeException $exception) {
-
-                    $absoluteOffset =
-                        $sectionStart + $tileOffset;
-
+                    $absoluteOffset = $sectionStart + $tileOffset;
                     throw new RuntimeException(
                         "Tile decoding failed at X={$x}, Y={$y}, "
                         . "file offset={$absoluteOffset}: "
@@ -111,36 +107,22 @@ final class WorldTileReader
 
                 $totalRuns++;
                 $totalTiles += $runLength;
-
-                if ($tile->isActive()) {
+                if ($active) {
                     $activeTiles += $runLength;
                 }
-
-                if ($tile->hasWall()) {
+                if ($hasWall) {
                     $wallTiles += $runLength;
                 }
-
-                if ($tile->hasLiquid()) {
+                if ($hasLiquid) {
                     $liquidTiles += $runLength;
                 }
-
                 $y += $runLength;
             }
 
-            // Print progress every 500 columns.
-            if (
-                ($x + 1) % 500 === 0
-                || $x + 1 === $width
-            ) {
-                $percent = round(
-                    (($x + 1) / $width) * 100,
-                    2
-                );
-
-                echo "[TILES] Loaded "
-                    . ($x + 1)
-                    . "/{$width} columns "
-                    . "({$percent}%)\n";
+            if ($debug && (($x + 1) % 500 === 0 || $x + 1 === $width)) {
+                $percent = round((($x + 1) / $width) * 100, 2);
+                echo "[TILES] Loaded " . ($x + 1)
+                    . "/{$width} columns ({$percent}%)\n";
             }
         }
 
@@ -162,9 +144,12 @@ final class WorldTileReader
                 . ' bytes.'
             );
         }
-
-        echo "[SUCCESS] Tile section validated.\n";
-
+        $elapsed = (hrtime(true) - $startedAt) / 1_000_000_000;
+        if ($debug) {
+            echo "[SUCCESS] Tile section validated.\n";
+            echo "[WORLD] Tile indexing completed in "
+                . number_format($elapsed, 3) . " seconds.\n";
+        }
         return new WorldTileStorage(
             $width,
             $height,
@@ -178,6 +163,102 @@ final class WorldTileReader
         );
     }
 
+    /**
+     * Scan a tile run without constructing a WorldTile object.
+     *
+     * @return array{0:int, 1:bool, 2:bool, 3:bool}
+     */
+    private static function scanRun(
+        WorldFileReader $reader,
+        array $tileFrameImportant
+    ): array {
+
+        $header1 = $reader->readByte();
+
+        $header2 = ($header1 & 0x01)
+            ? $reader->readByte()
+            : 0;
+
+        $header3 = ($header2 & 0x01)
+            ? $reader->readByte()
+            : 0;
+
+        if ($header3 & 0x01) {
+            $reader->readByte();
+        }
+
+        $active = ($header1 & 0x02) !== 0;
+        $hasWall = false;
+        $hasLiquid = false;
+
+        // Tile data.
+        if ($active) {
+
+            $tileType = ($header1 & 0x20)
+                ? $reader->readUInt16()
+                : $reader->readByte();
+
+            if (!array_key_exists($tileType, $tileFrameImportant)) {
+                throw new RuntimeException(
+                    "Unknown tile frame entry: {$tileType}"
+                );
+            }
+
+            // Skip frame coordinates.
+            if ($tileFrameImportant[$tileType]) {
+                $reader->readBytes(4);
+            }
+
+            // Skip tile paint.
+            if ($header3 & 0x08) {
+                $reader->readByte();
+            }
+        }
+
+        // Wall data.
+        $wallType = 0;
+
+        if ($header1 & 0x04) {
+
+            $wallType = $reader->readByte();
+
+            if ($header3 & 0x10) {
+                $reader->readByte();
+            }
+        }
+
+        // Liquid data.
+        if (($header1 & 0x18) !== 0) {
+            $hasLiquid = $reader->readByte() > 0;
+        }
+
+        // Extended wall ID.
+        if ($header3 & 0x40) {
+            $wallType |= $reader->readByte() << 8;
+        }
+
+        $hasWall = $wallType !== 0;
+
+        // Run-length encoding.
+        $additionalTiles = match ($header1 >> 6) {
+            0 => 0,
+            1 => $reader->readByte(),
+            2, 3 => $reader->readInt16(),
+        };
+
+        if ($additionalTiles < 0) {
+            throw new RuntimeException(
+                "Invalid tile RLE count: {$additionalTiles}"
+            );
+        }
+
+        return [
+            $additionalTiles + 1,
+            $active,
+            $hasWall,
+            $hasLiquid
+        ];
+    }
     // ==============================
     // Individual Tile Run
     // ==============================

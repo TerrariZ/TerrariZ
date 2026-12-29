@@ -35,7 +35,9 @@ final class PlayerMovementPacket implements PacketInterface
         $playerId = ord($payload[0]);
 
         if ($playerId !== $client->getPlayerSlot()) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[WARNING] Player movement ID mismatch.\n";
+            }
             return;
         }
 
@@ -69,7 +71,9 @@ final class PlayerMovementPacket implements PacketInterface
         }
 
         if (strlen($payload) !== $expectedLength) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[WARNING] Invalid movement packet length.\n";
+            }
             return;
         }
 

@@ -26,26 +26,34 @@ final class AddPlayerBuffPacket implements PacketInterface
         $buffTime = $reader->readInt32();
 
         if ($playerId !== $client->getPlayerSlot()) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[WARNING] Add Player Buff ID mismatch.\n";
+            }
             return;
         }
 
         $player = $client->getPlayer();
 
         if ($player === null) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[WARNING] Add Player Buff received before player creation.\n";
+            }
             return;
         }
 
         // Buff type 0 represents no active buff.
         if ($buffType === 0) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[WARNING] Invalid player buff type: 0.\n";
+            }
             return;
         }
 
         // Ignore buffs with no positive duration.
         if ($buffTime <= 0) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[WARNING] Invalid player buff duration.\n";
+            }
             return;
         }
 
@@ -57,9 +65,10 @@ final class AddPlayerBuffPacket implements PacketInterface
                 $client
             );
         }
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[PLAYER] Buff added for {$player->getName()}.\n";
         echo "[PLAYER] Buff ID: {$buffType}\n";
         echo "[PLAYER] Buff Time: {$buffTime}\n";
+}
     }
 }

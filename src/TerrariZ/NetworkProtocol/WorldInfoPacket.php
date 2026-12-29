@@ -545,12 +545,12 @@ if ($clock !== null) {
                 . 'Actual: ' . strlen($payload)
             );
         }
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[PACKET] World Info payload: "
             . strlen($payload)
             . " bytes."
             . PHP_EOL;
-
+}
         return new Packet(
             self::getId(),
             $payload

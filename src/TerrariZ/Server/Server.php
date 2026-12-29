@@ -9,7 +9,7 @@ use TerrariZ\Item\ItemManager;
 use TerrariZ\NetworkProtocol\ItemDropPacket;
 use TerrariZ\NetworkProtocol\ItemDespawnPacket;
 use TerrariZ\NetworkProtocol\PlayerZonePacket;
-
+use TerrariZ\Server\ServerConfig;
 use TerrariZ\Network\Packet;
 use TerrariZ\Network\PacketReader;
 use TerrariZ\Network\PacketRegistry;
@@ -47,6 +47,10 @@ use TerrariZ\World\World;
 use TerrariZ\World\WorldClock;
 use TerrariZ\World\WorldSectionEncoder;
 
+use TerrariZ\Plugin\PluginManager;
+use TerrariZ\Event\EventManager;
+use TerrariZ\Event\Player\PlayerQuitEvent;
+
 final class Server
 {
     private const SECTION_WIDTH = 200;
@@ -58,6 +62,7 @@ final class Server
     private WorldClock $worldClock;
     private ItemManager $itemManager;
     private float $startedAt;
+    private readonly PluginManager $pluginManager;
 
     /** @var array<int, array<string, bool>> Client ID => queued sections */
     private array $queuedSections = [];
@@ -98,13 +103,20 @@ final class Server
         $this->packetRegistry = new PacketRegistry();
 
         $this->registerPackets();
-
+$this->pluginManager = new PluginManager(
+    $this,
+    \TERRARIZ_ROOT . '/plugins',
+    \TERRARIZ_ROOT . '/plugin_data'
+);
         echo "[SERVER] Registered "
             . $this->packetRegistry->count()
             . " packet handlers."
             . PHP_EOL;
 
         echo "[SERVER] Initialisation complete." . PHP_EOL;
+        if (ServerConfig::DEBUG_MODE) {
+    echo "[DEBUG] Debug mode is enabled." . PHP_EOL;
+}
     }
 
     /*
@@ -165,11 +177,11 @@ $this->packetRegistry->register(
                 $this->playerSlots[$slot] = $client;
 
                 $client->setPlayerSlot($slot);
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
                 echo "[SLOT] Assigned player slot {$slot} to client #"
                     . $client->getId()
                     . PHP_EOL;
-
+}
                 return $slot;
             }
         }
@@ -180,10 +192,11 @@ $this->packetRegistry->register(
     public function completeAuthentication(
         ClientSession $client
     ): void {
+        if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[AUTH] Completing authentication for client #"
             . $client->getId()
             . PHP_EOL;
-
+        }
         $slot = $this->allocatePlayerSlot($client);
 
         if ($slot === null) {
@@ -195,62 +208,81 @@ $this->packetRegistry->register(
         $client->setState(
             ClientSession::STATE_AUTHENTICATED
         );
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[SERVER] Client #{$client->getId()} authenticated."
             . PHP_EOL;
-
+}
         // Packet #3 - Set User Slot.
         $payload = pack('CC', $slot, 0);
 
         $client->queuePacket(
             new Packet(3, $payload)
         );
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[SLOT] Sent Set User Slot (#3) for player {$slot}."
             . PHP_EOL;
+}
     }
 
-    public function releasePlayerSlot(
-        ClientSession $client
-    ): void {
-        // Terrain delivery state belongs to the connection, not its slot.
-        $clientId = $client->getId();
+   public function releasePlayerSlot(
+    ClientSession $client
+): void {
+    $clientId = $client->getId();
 
+    unset(
+        $this->queuedSections[$clientId],
+        $this->lastSectionCenters[$clientId]
+    );
+
+    $slot = $client->getPlayerSlot();
+
+    if ($slot === null) {
+        return;
+    }
+
+    if (($this->playerSlots[$slot] ?? null) === $client) {
         unset(
-            $this->queuedSections[$clientId],
-            $this->lastSectionCenters[$clientId]
+            $this->playerSlots[$slot],
+            $this->essentialTileRequests[$slot],
+            $this->lastMovementPackets[$slot]
         );
 
-        $slot = $client->getPlayerSlot();
+        $player = $client->getPlayer();
 
-        if ($slot === null) {
-            return;
-        }
-
-        if (($this->playerSlots[$slot] ?? null) === $client) {
-            unset(
-                $this->playerSlots[$slot],
-                $this->essentialTileRequests[$slot],
-                $this->lastMovementPackets[$slot]
+        if ($player !== null && $player->hasSpawned()) {
+            $this->broadcastToPlayers(
+                PlayerActivePacket::create($slot, false),
+                $client
             );
 
-            if ($client->getPlayer()?->hasSpawned()) {
+            $event = new PlayerQuitEvent($player, $client);
+
+            $this->getEventManager()->dispatch($event);
+
+            if ($event->getMessage() !== null) {
                 $this->broadcastToPlayers(
-                    PlayerActivePacket::create($slot, false),
+                    NetModulePacket::createChat(
+                        NetModulePacket::SERVER_AUTHOR,
+                        $event->getMessage(),
+                        255, 85, 255
+                    ),
                     $client
                 );
             }
+        }
 
+        if (ServerConfig::DEBUG_MODE) {
             echo "[WORLD] Cleared essential tile request "
                 . "for player slot {$slot}."
                 . PHP_EOL;
-$message = NetModulePacket::createPlayerLeave($client->getPlayer()->getName());
-            $this->broadcastToPlayers($message);
-            echo "[SLOT] Released player slot {$slot}." . PHP_EOL;
-        }
 
-        $client->setPlayerSlot(null);
-    }
+            echo "[SLOT] Released player slot {$slot}."
+                . PHP_EOL;
+        }
+    } 
+
+    $client->setPlayerSlot(null);
+}
 
     /*
     |--------------------------------------------------------------------------
@@ -265,6 +297,7 @@ $message = NetModulePacket::createPlayerLeave($client->getPlayer()->getName());
         $packet = Packet::decode($data);
 
         if (ServerConfig::LOG_PACKETS) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[RECV] Client #"
                 . $client->getId()
                 . " | Packet: {$packet->id}"
@@ -272,6 +305,7 @@ $message = NetModulePacket::createPlayerLeave($client->getPlayer()->getName());
                 . " | HEX: "
                 . strtoupper(bin2hex($data))
                 . PHP_EOL;
+            }
         }
 
         if (
@@ -286,12 +320,13 @@ $message = NetModulePacket::createPlayerLeave($client->getPlayer()->getName());
         $handler = $this->packetRegistry->get($packet->id);
 
         if ($handler === null) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[WARNING] Unhandled packet #"
                 . $packet->id
                 . " from client #"
                 . $client->getId()
                 . PHP_EOL;
-
+            }
             return;
         }
 
@@ -300,12 +335,14 @@ $message = NetModulePacket::createPlayerLeave($client->getPlayer()->getName());
         $handler->handle($reader, $client, $this);
 
         if ($reader->remaining() > 0) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[WARNING] Packet #"
                 . $packet->id
                 . " has "
                 . $reader->remaining()
                 . " unread bytes."
                 . PHP_EOL;
+            }
         }
     }
 
@@ -397,10 +434,10 @@ $message = NetModulePacket::createPlayerLeave($client->getPlayer()->getName());
 
             $width = $section['width'];
             $height = $section['height'];
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[WORLD] Encoding section at {$tileX}, {$tileY}"
                 . PHP_EOL;
-
+}
             $data = WorldSectionEncoder::encode(
                 $world,
                 $tileX,
@@ -434,24 +471,25 @@ $message = NetModulePacket::createPlayerLeave($client->getPlayer()->getName());
                 $entry['sectionY']
             );
         }
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[WORLD] Queued "
             . count($packets)
             . " essential tile sections."
             . PHP_EOL;
-
+}
         // Packet #49 - Complete Connection.
         $client->queuePacket(
             CompleteConnectionPacket::create()
         );
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[WORLD] Queued Complete Connection (#49)." . PHP_EOL;
-
+}
         $client->queuePacket(
             PingPacket::create()
         );
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[PING] Sent initial ping request." . PHP_EOL;
+    }
     }
 
     /*
@@ -514,9 +552,10 @@ $message = NetModulePacket::createPlayerLeave($client->getPlayer()->getName());
             || $sectionX >= $sectionsX
             || $sectionY >= $sectionsY
         ) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[WARNING] Invalid section {$sectionX}, {$sectionY}."
                 . PHP_EOL;
-
+            }
             return;
         }
 
@@ -554,10 +593,11 @@ $message = NetModulePacket::createPlayerLeave($client->getPlayer()->getName());
             $sectionX,
             $sectionY
         );
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[SECTION] Queued {$sectionX}, {$sectionY} "
             . "for client #{$client->getId()}."
             . PHP_EOL;
+}
     }
 
     private function streamNearbySections(
@@ -656,7 +696,9 @@ $message = NetModulePacket::createPlayerLeave($client->getPlayer()->getName());
             try {
                 $client->queuePacket($packet);
             } catch (RuntimeException $exception) {
+                if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
                 echo "[NETWORK] Client #{$client->getId()} output backlog.\n";
+                }
                 $client->closeAfterFlush();
             }
         }
@@ -796,9 +838,10 @@ $message = NetModulePacket::createPlayerLeave($client->getPlayer()->getName());
         }
 
         $this->itemManager->synchronize($joiningClient);
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[SYNC] Multiplayer player synchronization complete."
             . PHP_EOL;
+}
     }
 
     /*
@@ -812,6 +855,15 @@ $message = NetModulePacket::createPlayerLeave($client->getPlayer()->getName());
         return $this->packetRegistry;
     }
 
+    public function getPluginManager(): PluginManager
+{
+    return $this->pluginManager;
+}
+
+public function getEventManager(): EventManager
+{
+    return $this->pluginManager->getEventManager();
+}
     public function getProtocolVersion(): int
     {
         return ServerConfig::PROTOCOL_VERSION;
@@ -874,7 +926,9 @@ $message = NetModulePacket::createPlayerLeave($client->getPlayer()->getName());
         try {
             $client->queuePacket($packet);
         } catch (RuntimeException $exception) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[NETWORK] Client #{$client->getId()} output backlog." . PHP_EOL;
+            }
             $client->closeAfterFlush();
         }
     }

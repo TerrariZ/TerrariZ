@@ -33,6 +33,18 @@ final class CommandManager
         $args = trim($args);
 
         switch (strtolower($name)) {
+            case 'plugins':
+    $plugins = $this->server->getPluginManager()->getPlugins();
+    echo "[PLUGIN] " . count($plugins) . " plugin(s)." . PHP_EOL;
+
+    foreach ($plugins as $plugin) {
+        $status = $plugin->isEnabled() ? 'enabled' : 'disabled';
+        echo "  " . $plugin->getName() . " v"
+            . $plugin->getDescription()->version
+            . " ({$status})" . PHP_EOL;
+    }
+    break;
+    
             case 'help':
                 echo "[COMMAND] help | players | status | say <message>\n"
                     . "          kick <player> | time <dawn|noon|dusk|midnight>\n"

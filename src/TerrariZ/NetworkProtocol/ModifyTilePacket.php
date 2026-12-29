@@ -64,7 +64,9 @@ final class ModifyTilePacket implements PacketInterface
         $tiles = $world->tiles;
 
         if (!$tiles->isInBounds($x, $y)) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[WARNING] Invalid tile coordinates.\n";
+            }
             return;
         }
 
@@ -88,7 +90,9 @@ final class ModifyTilePacket implements PacketInterface
         };
 
         if ($actionName === null) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[TILE] Unsupported action: {$action}\n";
+            }
             return;
         }
 
@@ -161,11 +165,13 @@ final class ModifyTilePacket implements PacketInterface
         };
 
         if (!$changed) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[TILE] Edit not applied at {$x}, {$y} "
                 . "(unchanged or unsupported).\n";
+            }
             return;
         }
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[TILE] {$player->getName()} | {$actionName}\n";
         echo "[TILE] Position: {$x}, {$y}\n";
         echo "[TILE] Flags: {$flags}\n";
@@ -173,7 +179,7 @@ final class ModifyTilePacket implements PacketInterface
         echo "[WORLD] Modified tiles: "
             . $tiles->getModifiedTileCount()
             . PHP_EOL;
-
+}
         // The exact resulting tile is sent to everyone, including
         // the editor. No secondary client-side item drop is generated.
         TileSquarePacket::broadcastTile($server, $x, $y);

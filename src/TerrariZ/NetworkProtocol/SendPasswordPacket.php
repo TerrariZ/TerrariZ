@@ -42,9 +42,10 @@ final class SendPasswordPacket implements PacketInterface
             ServerConfig::SERVER_PASSWORD,
             $password
         )) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[AUTH] Client #{$client->getId()} failed authentication."
                 . PHP_EOL;
-
+            }
             $server->disconnectClient(
                 $client,
                 'Incorrect server password.'
@@ -57,10 +58,10 @@ final class SendPasswordPacket implements PacketInterface
         $client->setState(
             ClientSession::STATE_HANDSHAKE_ACCEPTED
         );
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[AUTH] Client #{$client->getId()} authenticated successfully."
             . PHP_EOL;
-
+}
         // Continue the Terraria connection sequence here.
         $server->completeAuthentication($client);
     }

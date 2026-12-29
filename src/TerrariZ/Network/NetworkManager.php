@@ -60,14 +60,16 @@ final class NetworkManager
             . ':'
             . ServerConfig::SERVER_PORT
             . PHP_EOL;
-
-        echo "[NETWORK] Protocol: "
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
+    echo "[NETWORK] Protocol: "
             . ServerConfig::GAME_VERSION
             . PHP_EOL;
 
         echo "[NETWORK] Waiting for clients..."
             . PHP_EOL;
 
+}
+        
         try {
             try {
                 $this->console = new ConsoleManager(new CommandManager($this->server));
@@ -136,9 +138,10 @@ final class NetworkManager
         }
 
         socket_set_nonblock($socket);
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[NETWORK] TCP socket created."
             . PHP_EOL;
+    }
     }
 
     /*
@@ -302,12 +305,13 @@ final class NetworkManager
             'pingWarningLogged' => false,
             'closingSince' => null,
         ];
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[CONNECT] Client #"
             . $client->getId()
             . " | "
             . $client->getAddress()
             . PHP_EOL;
+    }
     }
 
     /*
@@ -403,13 +407,13 @@ final class NetworkManager
             }
 
         } catch (Throwable $exception) {
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[CLIENT ERROR] Client #"
                 . $client->getId()
                 . ' | '
                 . $exception->getMessage()
                 . PHP_EOL;
-
+}
             $this->disconnectClient(
                 $client,
                 'Invalid network data'
@@ -507,12 +511,13 @@ final class NetworkManager
             @socket_shutdown($socket);
             socket_close($socket);
         }
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[DISCONNECT] Client #"
             . $client->getId()
             . ' | '
             . $reason
             . PHP_EOL;
+    }
     }
 
     /*
@@ -657,10 +662,12 @@ $client->queuePacket(
 );
 
 $this->activity[$id]['lastPingAt'] = $now;
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
 echo "[SYNC] Sent world time to client #"
+
     . $client->getId()
     . PHP_EOL;
+}
 
             // Avoid adding a ping behind an existing outgoing backlog.
             if ($client->hasOutgoingData()) {

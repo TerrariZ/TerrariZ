@@ -89,14 +89,14 @@ final class WorldSectionEncoder
                 'Failed to compress world section.'
             );
         }
-
-        echo "[SECTION] Encoded section {$x}, {$y}"
-            . " | Raw: " . strlen($payload)
-            . " bytes"
-            . " | Compressed: " . strlen($compressed)
-            . " bytes"
-            . PHP_EOL;
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE === true) {
+    echo "[SECTION] Encoded section {$x}, {$y}"
+        . " | Raw: " . strlen($payload)
+        . " bytes"
+        . " | Compressed: " . strlen($compressed)
+        . " bytes"
+        . PHP_EOL;
+}
         return $compressed;
     }
 

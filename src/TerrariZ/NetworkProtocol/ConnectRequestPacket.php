@@ -58,18 +58,18 @@ final class ConnectRequestPacket
 
         $expectedVersion =
             $server->getGameVersion();
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[HANDSHAKE] Client #"
             . $client->getId()
             . " requested {$clientVersion}"
             . PHP_EOL;
-
+}
         /*
          * Validate the protocol version.
          */
 
         if ($clientVersion !== $expectedVersion) {
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[HANDSHAKE] Incompatible client."
                 . PHP_EOL;
 
@@ -80,7 +80,7 @@ final class ConnectRequestPacket
             echo "[HANDSHAKE] Received: "
                 . $clientVersion
                 . PHP_EOL;
-
+}
             $writer = new PacketWriter();
 
 $message = NetworkText::literal(
@@ -112,7 +112,7 @@ $message->write($writer);
         $client->setState(
             ClientSession::STATE_HANDSHAKE_ACCEPTED
         );
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[HANDSHAKE] Client #"
             . $client->getId()
             . " accepted!"
@@ -125,7 +125,7 @@ $message->write($writer);
 
         echo "[HANDSHAKE] Client #{$client->getId()} accepted!"
     . PHP_EOL;
-
+}
 // Check whether password authentication is enabled.
 if (
     ServerConfig::PASSWORD_ENABLED
@@ -134,11 +134,12 @@ if (
     $client->setState(
         ClientSession::STATE_AWAITING_PASSWORD
     );
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
     echo "[AUTH] Requesting password from client #{$client->getId()}."
         . PHP_EOL;
-
-    $client->queuePacket(
+}
+ 
+$client->queuePacket(
         new Packet(37, '')
     );
 

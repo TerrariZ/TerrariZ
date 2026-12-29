@@ -33,9 +33,15 @@ try {
 
     $server = new \TerrariZ\Server\Server();
 
-    $network = new \TerrariZ\Network\NetworkManager($server);
+  $plugins = $server->getPluginManager();
 
+try {
+    $plugins->start();
+    $network = new \TerrariZ\Network\NetworkManager($server);
     $network->start();
+} finally {
+    $plugins->shutdown();
+}
 
 } catch (Throwable $exception) {
 

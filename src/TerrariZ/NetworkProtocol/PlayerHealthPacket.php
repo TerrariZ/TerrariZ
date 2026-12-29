@@ -27,14 +27,18 @@ final class PlayerHealthPacket implements PacketInterface
         $maxHealth = $reader->readUInt16();
 
         if ($playerId !== $client->getPlayerSlot()) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[WARNING] Player Health ID mismatch.\n";
+            }
             return;
         }
 
         $player = $client->getPlayer();
 
         if ($player === null) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[WARNING] Player Health received before player creation.\n";
+            }
             return;
         }
 
@@ -46,9 +50,10 @@ final class PlayerHealthPacket implements PacketInterface
                 $client
             );
         }
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[PLAYER] Health updated for {$player->getName()}.\n";
         echo "[PLAYER] Health: {$health}/{$maxHealth}\n";
+}
     }
 
     public static function create(

@@ -14,6 +14,7 @@ use TerrariZ\Network\Packet;
 use TerrariZ\Network\PacketWriter;
 use TerrariZ\Utils\NetworkText;
 use TerrariZ\Server\Server;
+use TerrariZ\Event\Player\PlayerChatEvent;
 
 final class NetModulePacket implements PacketInterface
 {
@@ -130,12 +131,24 @@ final class NetModulePacket implements PacketInterface
             $player->getName()
         ) ?? 'Player';
 
-        echo "[CHAT] <{$safeName}> {$message}" . PHP_EOL;
+        $event = new PlayerChatEvent($player, $client, $message);
+$server->getEventManager()->dispatch($event);
 
-        // Include the sender. The client expects the server's chat echo.
-        $server->broadcastToPlayers(
-            self::createChat($slot, $message)
-        );
+if ($event->isCancelled()) {
+    return;
+}
+
+$message = $event->getMessage();
+
+echo "[CHAT] {$safeName} > {$message}" . PHP_EOL;
+
+$formatted = $event->getFormattedMessage();
+
+$server->broadcastToPlayers(
+    $formatted === null
+        ? self::createChat($slot, $message)
+        : self::createChat(self::SERVER_AUTHOR, $formatted)
+);
     }
 
     public static function createPlayerJoin(string $name): Packet

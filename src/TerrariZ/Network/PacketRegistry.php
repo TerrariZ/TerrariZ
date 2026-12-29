@@ -28,10 +28,11 @@ final class PacketRegistry
         }
 
         $this->handlers[$id] = $handler;
-
+if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         echo "[PACKET] Registered #{$id}: "
             . get_class($handler)
             . PHP_EOL;
+}
     }
 
     public function get(
