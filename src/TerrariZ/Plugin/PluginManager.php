@@ -13,7 +13,7 @@ use TerrariZ\Utils\PluginLogger;
 
 final class PluginManager
 {
-    public const API_VERSION = '1.0.0-alpha.1';
+    public const API_VERSION = '1.0.0-alpha.2';
 
     private readonly PluginLoader $loader;
     private readonly EventManager $events;
