@@ -15,42 +15,9 @@ Client sends [147] (Player Set Active Loadout)
 Client Sends [164] (Player Platform Info)
 Then client sends 128 Batches of [5] (Inventory Slot Data)
 Client sends [6] (Request World Data)
-
-
-
-
-
-
-├── PlayerSetLoadoutPacket.php   (#147)
-
-Field	Type	Bytes	Decoded
-Player ID	byte	00	0
-Loadout ID	byte	00	0
-Accessory visibility	ushort	00 00	0
-
-
-└── PlayerPlatformInfoPacket.php (#164)
-
-Packet structure:
-Field	Type	Bytes	Decoded
-Player Index	byte	00	0
-Platform ID	byte	0A	10
-Player ID	String	00	Empty string
-Is Host	bool	00	false
-
-ID	Platform
-0	None
-1	Stadia
-2	Xbox
-3	PlayStation
-4	Editor
-5	Nintendo
-6	Steam
-7	Game Center
-8	Google
-9	Unknown PC
-10	Unknown Mobile
-11	Unknown Console
+Server Responds with Packet [8]
+Client sends [8] (Request Essential Tiles)
+Server responds with
 
 
 terrariz packet convention
