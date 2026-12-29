@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace TerrariZ\NetworkProtocol;
 
 use TerrariZ\Network\ClientSession;
+use TerrariZ\Network\Packet;
 use TerrariZ\Player\Player;
 use TerrariZ\Server\Server;
 use TerrariZ\Network\PacketInterface;
@@ -57,6 +58,12 @@ final class PlayerSetLoadoutPacket implements PacketInterface
             $accessoryVisibility
         );
 
+        if ($player->hasSpawned()) {
+            $server->broadcastToPlayers(self::create(
+                $playerId, $loadoutId, $accessoryVisibility
+            ), $client);
+        }
+
         echo "[LOADOUT] Player {$playerId} "
             . "switched to loadout {$loadoutId} "
             . "| Accessory visibility: "
@@ -65,5 +72,10 @@ final class PlayerSetLoadoutPacket implements PacketInterface
         if ($reader->remaining() !== 0) {
              throw new RuntimeException('Unexpected trailing data in PlayerSetLoadoutPacket.');
         }
+    }
+
+    public static function create(int $playerId, int $loadoutId, int $visibility): Packet
+    {
+        return new Packet(147, pack('CCv', $playerId, $loadoutId, $visibility));
     }
 }

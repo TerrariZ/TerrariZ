@@ -41,6 +41,8 @@ final class Player
 
     private float $positionX = 0.0;
     private float $positionY = 0.0;
+    private int $selectedItem = 0;
+    private string $zoneFlags = "\x00\x00\x00\x00\x00\x00";
 
 private int $spawnX = -1;
 private int $spawnY = -1;
@@ -378,6 +380,24 @@ public function isInventorySlotBlocked(int $slotId): bool
     return (($this->inventory[$slotId]['favoritedFlags'] ?? 0) & 2) !== 0;
 }
 
+    /**
+     * Locked Encumbering Stone is item 4346; the unlocked form (5391)
+     * is a separate item. Banks, equipment and the trash slot do not count.
+     */
+    public function blocksItemPickup(): bool
+    {
+        for ($slot = 0; $slot <= 58; $slot++) {
+            $entry = $this->inventory[$slot] ?? null;
+
+            if ($entry !== null && $entry['netId'] === 4346
+                && $entry['stack'] > 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
 // ==============================
 // Player Spawn
 // Packet 12 - Spawn Player
@@ -405,6 +425,7 @@ public function setSpawnInfo(
     $this->spawnContext = $spawnContext;
 
     $this->spawned = true;
+    $this->setPosition(($spawnX * 16) - 2, ($spawnY * 16) - 42);
 }
 
 public function hasSpawned(): bool
@@ -542,4 +563,27 @@ public function getPositionY(): float
 {
     return $this->positionY;
 }
+
+    public function setSelectedItem(int $slot): void
+    {
+        $this->selectedItem = $slot;
+    }
+
+    public function getSelectedItem(): int
+    {
+        return $this->selectedItem;
+    }
+
+    public function setZoneFlags(string $flags): void
+    {
+        if (strlen($flags) !== 6) {
+            throw new \InvalidArgumentException('Invalid player zone flags.');
+        }
+        $this->zoneFlags = $flags;
+    }
+
+    public function getZoneFlags(): string
+    {
+        return $this->zoneFlags;
+    }
 }

@@ -7,6 +7,7 @@ namespace TerrariZ\NetworkProtocol;
 use TerrariZ\Network\PacketInterface;
 use TerrariZ\Network\PacketReader;
 use TerrariZ\Network\ClientSession;
+use TerrariZ\Network\Packet;
 use TerrariZ\Server\Server;
 
 final class PlayerHealthPacket implements PacketInterface
@@ -38,8 +39,23 @@ final class PlayerHealthPacket implements PacketInterface
         }
 
         $player->setHealth($health, $maxHealth);
+        
+        if ($player->hasSpawned()) {
+            $server->broadcastToPlayers(
+                self::create($playerId, $health, $maxHealth),
+                $client
+            );
+        }
 
         echo "[PLAYER] Health updated for {$player->getName()}.\n";
         echo "[PLAYER] Health: {$health}/{$maxHealth}\n";
+    }
+
+    public static function create(
+        int $playerId,
+        int $health,
+        int $maxHealth
+    ): Packet {
+        return new Packet(16, pack('Cvv', $playerId, $health, $maxHealth));
     }
 }

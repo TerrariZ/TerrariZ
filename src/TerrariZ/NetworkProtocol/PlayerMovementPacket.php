@@ -26,11 +26,7 @@ final class PlayerMovementPacket implements PacketInterface
         Server $server
     ): void {
 
-        $payload = '';
-
-        while ($reader->remaining() > 0) {
-            $payload .= chr($reader->readByte());
-        }
+        $payload = $reader->readBytes($reader->remaining());
 
         if (strlen($payload) < 14) {
             return;
@@ -90,6 +86,25 @@ final class PlayerMovementPacket implements PacketInterface
             return;
         }
 
+        $world = $server->getWorld();
+
+        if ($x < 0 || $y < 0 || $x >= $world->getWidth() * 16 || $y >= $world->getHeight() * 16) {
+            return;
+        }
+
+        if (($info1 & 4) !== 0) {
+            $velocity = unpack('gx/gy', $payload, 14);
+            if (!is_finite($velocity['x']) || !is_finite($velocity['y'])) {
+                return;
+            }
+        }
+
+        $selectedItem = ord($payload[5]);
+        if ($selectedItem > 58) {
+            return;
+        }
+        $player->setSelectedItem($selectedItem);
+
         // Store the player's current position.
         $player->setPosition($x, $y);
 
@@ -114,9 +129,9 @@ final class PlayerMovementPacket implements PacketInterface
             0x10, // Normal gravity.
             0,
             0,
-            0,
-            ($player->getSpawnX() * 16) - 2,
-            ($player->getSpawnY() * 16) - 42
+            $player->getSelectedItem(),
+            $player->getPositionX(),
+            $player->getPositionY()
         );
 
         return new Packet(

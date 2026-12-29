@@ -106,4 +106,16 @@ final class WorldClock
     {
         return $this->speed;
     }
+
+    public function setTime(bool $dayTime, float $time): void
+    {
+        $limit = $dayTime ? self::DAY_LENGTH : self::NIGHT_LENGTH;
+
+        if (!is_finite($time) || $time < 0 || $time >= $limit) {
+            throw new InvalidArgumentException('Invalid world time.');
+        }
+
+        $this->cycleTime = ($dayTime ? 0 : self::DAY_LENGTH) + $time;
+        $this->lastUpdate = hrtime(true) / 1_000_000_000;
+    }
 }

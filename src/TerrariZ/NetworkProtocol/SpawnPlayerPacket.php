@@ -42,8 +42,10 @@ final class SpawnPlayerPacket implements PacketInterface
         }
 
         if (
-            $client->getState()
-            !== ClientSession::STATE_AUTHENTICATED
+            !in_array($client->getState(), [
+                ClientSession::STATE_AUTHENTICATED,
+                ClientSession::STATE_PLAYING,
+            ], true)
         ) {
             echo "[WARNING] Unauthenticated spawn request.\n";
             return;
@@ -113,15 +115,19 @@ final class SpawnPlayerPacket implements PacketInterface
         echo "[PLAYER] Context: {$contexts[$spawnContext]}\n";
 
         if ($initialSpawn) {
+            $client->setState(ClientSession::STATE_PLAYING);
+            $client->queuePacket(FinishedConnectingPacket::create());
 
-    $client->queuePacket(
-        FinishedConnectingPacket::create()
-    );
+            $server->synchronizePlayerJoin($client);
 
-    $server->synchronizePlayerJoin($client);
+            $message = NetModulePacket::createPlayerJoin($player->getName());
+            $server->broadcastToPlayers($message);
 
-    echo "[JOIN] {$player->getName()} joined the world.\n";
-}
+            echo "[JOIN] {$player->getName()} joined the world.\n";
+        } else {
+            $server->broadcastToPlayers(self::create($player, $spawnContext), $client);
+            $server->updatePlayerMovement($client, PlayerMovementPacket::createInitial($player));
+        }
     }
 
     public static function create(

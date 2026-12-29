@@ -7,6 +7,7 @@ namespace TerrariZ\NetworkProtocol;
 use TerrariZ\Network\PacketInterface;
 use TerrariZ\Network\PacketReader;
 use TerrariZ\Network\ClientSession;
+use TerrariZ\Network\Packet;
 use TerrariZ\Server\Server;
 
 final class PlayerManaPacket implements PacketInterface
@@ -38,8 +39,23 @@ final class PlayerManaPacket implements PacketInterface
         }
 
         $player->setMana($mana, $maxMana);
+        
+        if ($player->hasSpawned()) {
+            $server->broadcastToPlayers(
+                self::create($playerId, $mana, $maxMana),
+                $client
+            );
+        }
 
         echo "[PLAYER] Mana updated for {$player->getName()}.\n";
         echo "[PLAYER] Mana: {$mana}/{$maxMana}\n";
+    }
+
+    public static function create(
+        int $playerId,
+        int $mana,
+        int $maxMana
+    ): Packet {
+        return new Packet(42, pack('Cvv', $playerId, $mana, $maxMana));
     }
 }
