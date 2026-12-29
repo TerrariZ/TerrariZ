@@ -19,14 +19,3 @@ Server Responds with Packet [8]
 Client sends [8] (Request Essential Tiles)
 Server responds with
 
-
-terrariz packet convention
-Feature	Inbound	Outbound
-PACKET_ID constant	Yes	Yes
-getId()	Yes	Yes
-Implements PacketInterface	Yes	No
-handle()	Yes	No
-create()	No	Yes
-PacketReader	Yes	No
-PacketWriter	When responding	Yes
-Registered in PacketRegistry	Yes	No
