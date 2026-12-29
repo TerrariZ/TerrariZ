@@ -92,6 +92,152 @@ final class WorldTileStorage
         );
     }
 
+    public function stripGrass(int $x, int $y): bool
+    {
+        return $this->editRecord(
+            $x, $y,
+            fn (string $record): ?string =>
+                WorldTileRecordEditor::stripGrass($record, $this->tileFrameImportant)
+        );
+    }
+
+    public function knowsTileType(int $type): bool
+    {
+        return array_key_exists($type, $this->tileFrameImportant);
+    }
+
+    public function isFrameImportant(int $type): bool
+    {
+        return (bool) ($this->tileFrameImportant[$type] ?? false);
+    }
+
+    /**
+     * Identify a supported framed pile's footprint by its frame coordinates.
+     * Only clear cells with exactly matching type and frame offsets, so
+     * unrelated adjacent rocks and plants remain intact.
+     *
+     * @return list<array{x:int,y:int}>
+     */
+    public function killDecoration(int $x, int $y): array
+    {
+        if (!$this->isInBounds($x, $y)) {
+            return [];
+        }
+        $tile = $this->getTile($x, $y);
+        $type = $tile->tileType;
+        if (!WorldTileRecordEditor::isSurfaceDecoration($type)) {
+            return [];
+        }
+
+        [$width, $height] = match ($type) {
+            185 => [($tile->frameY ?? 0) === 0 ? 1 : 2, 1],
+            186, 187, 233, 647, 651 => [3, 2],
+            648, 652 => [2, 2],
+            649 => [2, 1],
+            default => [1, 1],
+        };
+
+        $fx = $tile->frameX ?? 0;
+        $fy = $tile->frameY ?? 0;
+        $localX = intdiv(max(0, $fx), 18) % $width;
+        $localY = intdiv(max(0, $fy), 18) % $height;
+        $left = $x - $localX;
+        $top = $y - $localY;
+        $frameLeft = $fx - $localX * 18;
+        $frameTop = $fy - $localY * 18;
+        $changed = [];
+
+        for ($dx = 0; $dx < $width; $dx++) {
+            for ($dy = 0; $dy < $height; $dy++) {
+                $tx = $left + $dx;
+                $ty = $top + $dy;
+                if (!$this->isInBounds($tx, $ty)) {
+                    continue;
+                }
+                $candidate = $this->getTile($tx, $ty);
+                if ($candidate->tileType !== $type) {
+                    continue;
+                }
+                if (($width > 1 || $height > 1)
+                    && ($candidate->frameX !== $frameLeft + $dx * 18
+                        || $candidate->frameY !== $frameTop + $dy * 18)) {
+                    continue;
+                }
+                if ($this->killTile($tx, $ty)) {
+                    $changed[] = ['x' => $tx, 'y' => $ty];
+                }
+            }
+        }
+
+        return $changed;
+    }
+
+    /**
+     * Remove the connected tree above the struck row, including attached
+     * branches/roots in that row. Preserve the lower trunk on a high cut.
+     * A conservative bounded search prevents unrelated large edits.
+     *
+     * @return list<array{x:int,y:int}>
+     */
+    public function killTree(int $x, int $y): array
+    {
+        if (!$this->isInBounds($x, $y)) {
+            return [];
+        }
+        $type = $this->getTile($x, $y)->tileType;
+        if (!WorldTileRecordEditor::isTreeType($type)) {
+            return [];
+        }
+
+        $queue = [[$x, $y]];
+        $seen = [];
+        $targets = [];
+
+        for ($index = 0; $index < count($queue); $index++) {
+            [$tx, $ty] = $queue[$index];
+            $key = "{$tx}:{$ty}";
+            if (isset($seen[$key]) || !$this->isInBounds($tx, $ty) || $ty > $y) {
+                continue;
+            }
+            $seen[$key] = true;
+            if ($this->getTile($tx, $ty)->tileType !== $type) {
+                continue;
+            }
+
+            // Ordinary trees fit well within this rectangle. Do not
+            // partially remove a connected formation outside the bounds.
+            if (abs($tx - $x) > 3 || $y - $ty > 80 || count($targets) >= 256) {
+                return [];
+            }
+
+            $base = $this->getOriginalTileRun($tx, $ty)['data'];
+            $current = $this->modifiedTiles[$tx][$ty] ?? $base;
+            $updated = WorldTileRecordEditor::editBlock(
+                $current, $this->tileFrameImportant, null
+            );
+            if ($updated === null || $updated === $current) {
+                return [];
+            }
+            $this->decodeSingleTile($updated);
+            $targets[] = ['x' => $tx, 'y' => $ty];
+
+            $queue[] = [$tx, $ty - 1];
+            $queue[] = [$tx - 1, $ty];
+            $queue[] = [$tx + 1, $ty];
+            // Include branches reached from above without removing the
+            // trunk below the struck row.
+            $queue[] = [$tx, $ty + 1];
+        }
+
+        $changed = [];
+        foreach ($targets as $target) {
+            if ($this->killTile($target['x'], $target['y'])) {
+                $changed[] = $target;
+            }
+        }
+        return $changed;
+    }
+
     public function placeTile(
         int $x,
         int $y,

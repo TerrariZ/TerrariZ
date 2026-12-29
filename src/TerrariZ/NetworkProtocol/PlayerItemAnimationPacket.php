@@ -58,6 +58,12 @@ final class PlayerItemAnimationPacket implements PacketInterface
             return;
         }
 
+        // Refresh the remote held slot before its animation packet.
+        // Movement already synchronizes selectedItem and use controls.
+        if ($animation > 0) {
+            $server->synchronizeHeldItem($client);
+        }
+
         // Relay the animation only to other spawned players.
         $server->broadcastToPlayers(
             self::create(

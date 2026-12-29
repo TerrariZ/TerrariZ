@@ -138,6 +138,43 @@ final class NetModulePacket implements PacketInterface
         );
     }
 
+    public static function createPlayerJoin(string $name): Packet
+    {
+        // Use a literal, bounded, UTF-8 name; avoid embedded chat tags.
+        $name = preg_replace('/[\x00-\x1F\x7F\[\]]/', '', $name) ?? '';
+        if ($name === '' || preg_match('//u', $name) !== 1) {
+            $name = 'A player';
+        }
+        $name = substr($name, 0, 200);
+        while (preg_match('//u', $name) !== 1) {
+            $name = substr($name, 0, -1);
+        }
+
+        return self::createChat(
+            self::SERVER_AUTHOR,
+            '[SERVER] ' . $name . ' has joined the game.',
+            255, 85, 255
+        );
+    }
+    public static function createPlayerLeave(string $name): Packet
+    {
+        // Use a literal, bounded, UTF-8 name; avoid embedded chat tags.
+        $name = preg_replace('/[\x00-\x1F\x7F\[\]]/', '', $name) ?? '';
+        if ($name === '' || preg_match('//u', $name) !== 1) {
+            $name = 'A player';
+        }
+        $name = substr($name, 0, 200);
+        while (preg_match('//u', $name) !== 1) {
+            $name = substr($name, 0, -1);
+        }
+
+        return self::createChat(
+            self::SERVER_AUTHOR,
+            '[SERVER] ' . $name . ' has left the game.',
+            255, 85, 255
+        );
+    }
+
     public static function createChat(
         int $author,
         string $message,

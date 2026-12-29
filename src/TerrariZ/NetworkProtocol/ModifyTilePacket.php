@@ -11,6 +11,8 @@ use TerrariZ\Network\PacketReader;
 use TerrariZ\Network\ClientSession;
 use TerrariZ\Network\Packet;
 use TerrariZ\Server\Server;
+use TerrariZ\World\WorldTileRecordEditor;
+use TerrariZ\World\TerrainDropTable;
 
 final class ModifyTilePacket implements PacketInterface
 {
@@ -21,6 +23,7 @@ final class ModifyTilePacket implements PacketInterface
     public const KILL_WALL = 2;
     public const PLACE_WALL = 3;
     public const KILL_TILE_NO_ITEM = 4;
+    public const KILL_TILE_ALTERNATE = 20;
     public const REPLACE_TILE = 21;
     public const REPLACE_WALL = 22;
 
@@ -74,7 +77,7 @@ final class ModifyTilePacket implements PacketInterface
         }
 
         $actionName = match ($action) {
-            self::KILL_TILE => 'Kill Tile',
+            self::KILL_TILE, self::KILL_TILE_ALTERNATE => 'Kill Tile',
             self::PLACE_TILE => 'Place Tile',
             self::KILL_WALL => 'Kill Wall',
             self::PLACE_WALL => 'Place Wall',
@@ -89,30 +92,65 @@ final class ModifyTilePacket implements PacketInterface
             return;
         }
 
-        if (
-            in_array($action, [
-                self::KILL_TILE,
-                self::KILL_TILE_NO_ITEM,
-                self::KILL_WALL,
-            ], true)
-            && $flags !== 0
-        ) {
+        $killBlock = in_array($action, [
+            self::KILL_TILE, self::KILL_TILE_NO_ITEM, self::KILL_TILE_ALTERNATE,
+        ], true);
+        $oldType = $tiles->getTile($x, $y)->tileType;
+        $substrate = WorldTileRecordEditor::grassSubstrate($oldType);
+
+        // A failed pickaxe hit can strip the grass without destroying
+        // the solid substrate. All other failed kills remain no-ops.
+        if ($killBlock && $flags !== 0) {
+            if ($flags === 1 && $substrate !== null
+                && $tiles->stripGrass($x, $y)) {
+                TileSquarePacket::broadcastTile($server, $x, $y);
+                echo "[TILE] Grass stripped at {$x}, {$y}." . PHP_EOL;
+            }
             return;
         }
 
-        // Capture the original block before mutating it for basic mining drops.
-        $dropType = null;
-        if ($action === self::KILL_TILE) {
-            $dropType = match ($tiles->getTile($x, $y)->tileType) {
-                0 => 2, // dirt
-                1 => 3, // stone
-                default => null,
-            };
+        if ($action === self::KILL_WALL && $flags !== 0) {
+            return;
         }
+
+        $mining = $server->getItemManager()->getMiningDrops();
+        $noItem = $action === self::KILL_TILE_NO_ITEM;
+
+        if ($killBlock && WorldTileRecordEditor::isTreeType($oldType)) {
+            $dropType = TerrainDropTable::tree($tiles, $x, $y, $oldType);
+            $changed = $tiles->killTree($x, $y);
+            foreach ($changed as $tile) {
+                TileSquarePacket::broadcastTile($server, $tile['x'], $tile['y']);
+            }
+
+            // A basic material yield from the actual removed cells;
+            // never generate drops for a duplicate or rejected chop.
+            if ($dropType !== null && $changed !== []) {
+                $mining->confirmed(
+                    $client, $dropType, count($changed),
+                    $x * 16.0, $y * 16.0, $noItem, 1400.0
+                );
+            }
+            echo "[TREE] {$player->getName()} | Removed " . count($changed)
+                . " tree tiles at {$x}, {$y}." . PHP_EOL;
+            return;
+        }
+
+        if ($killBlock && WorldTileRecordEditor::isSurfaceDecoration($oldType)) {
+            $changed = $tiles->killDecoration($x, $y);
+            foreach ($changed as $tile) {
+                TileSquarePacket::broadcastTile($server, $tile['x'], $tile['y']);
+            }
+            echo "[TILE] Removed " . count($changed) . " decoration tiles at {$x}, {$y}." . PHP_EOL;
+            return;
+        }
+
+        $dropType = $killBlock ? TerrainDropTable::block($oldType) : null;
 
         // First mutate server-side terrain, then notify other clients.
         $changed = match ($action) {
             self::KILL_TILE,
+            self::KILL_TILE_ALTERNATE,
             self::KILL_TILE_NO_ITEM => $tiles->killTile($x, $y),
             self::PLACE_TILE => $tiles->placeTile($x, $y, $flags, $style),
             self::REPLACE_TILE => $tiles->placeTile($x, $y, $flags, $style, true),
@@ -136,16 +174,13 @@ final class ModifyTilePacket implements PacketInterface
             . $tiles->getModifiedTileCount()
             . PHP_EOL;
 
-        $server->broadcastTileChange(
-            self::create($action, $x, $y, $flags, $style),
-            $x,
-            $y,
-            $client
-        );
+        // The exact resulting tile is sent to everyone, including
+        // the editor. No secondary client-side item drop is generated.
+        TileSquarePacket::broadcastTile($server, $x, $y);
 
         if ($dropType !== null) {
-            $server->getItemManager()->spawn(
-                $dropType, 1, $x * 16.0, $y * 16.0
+            $mining->confirmed(
+                $client, $dropType, 1, $x * 16.0, $y * 16.0, $noItem
             );
         }
     }

@@ -37,6 +37,7 @@ use TerrariZ\NetworkProtocol\TileSectionPacket;
 use TerrariZ\NetworkProtocol\PlayerActivePacket;
 use TerrariZ\NetworkProtocol\PlayerMovementPacket;
 use TerrariZ\NetworkProtocol\ModifyTilePacket;
+use TerrariZ\NetworkProtocol\TileSquarePacket;
 
 use TerrariZ\NetworkProtocol\PlayerItemAnimationPacket;
 use TerrariZ\NetworkProtocol\ItemUseSoundPacket;
@@ -132,6 +133,7 @@ final class Server
         $this->packetRegistry->register(new PlayerMovementPacket());
         $this->packetRegistry->register(new RequestSectionPacket());
         $this->packetRegistry->register(new ModifyTilePacket());
+        $this->packetRegistry->register(new TileSquarePacket());
         $this->packetRegistry->register(new ItemDropPacket());
         $this->packetRegistry->register(new ItemDespawnPacket());
         $this->packetRegistry->register(new PlayerZonePacket());
@@ -242,7 +244,8 @@ $this->packetRegistry->register(
             echo "[WORLD] Cleared essential tile request "
                 . "for player slot {$slot}."
                 . PHP_EOL;
-
+$message = NetModulePacket::createPlayerLeave($client->getPlayer()->getName());
+            $this->broadcastToPlayers($message);
             echo "[SLOT] Released player slot {$slot}." . PHP_EOL;
         }
 
@@ -672,6 +675,18 @@ $this->packetRegistry->register(
             return;
         }
 
+        $previous = $this->lastMovementPackets[$slot] ?? null;
+        $selected = ord($packet->payload[5]);
+        $usingItem = (ord($packet->payload[1]) & 0x20) !== 0;
+
+        // Make sure the receiving client has the selected item before
+        // its control-use-item simulation starts.
+        if ($previous === null
+            || ord($previous->payload[5]) !== $selected
+            || ($usingItem && (ord($previous->payload[1]) & 0x20) === 0)) {
+            $this->synchronizeHeldItem($client);
+        }
+
         $this->lastMovementPackets[$slot] = $packet;
 
         $this->broadcastToPlayers(
@@ -680,6 +695,23 @@ $this->packetRegistry->register(
         );
 
         $this->streamNearbySections($client);
+    }
+
+    public function synchronizeHeldItem(ClientSession $source): void
+    {
+        $player = $source->getPlayer();
+        if ($player === null || !$player->hasSpawned() || $source->isClosing()) {
+            return;
+        }
+
+        $selected = $player->getSelectedItem();
+        $entry = $player->getInventorySlot($selected) ?? [
+            'stack' => 0, 'prefix' => 0, 'netId' => 0, 'favoritedFlags' => 0,
+        ];
+        $this->broadcastToPlayers(PlayerInventorySlotPacket::create(
+            $player->getId(), $selected, $entry['stack'], $entry['prefix'],
+            $entry['netId'], $entry['favoritedFlags']
+        ), $source);
     }
 
     private function sendPlayerSnapshot(
@@ -714,6 +746,10 @@ $this->packetRegistry->register(
             $slot, $player->getLoadoutId(), $player->getAccessoryVisibility()
         ));
 
+        $target->queuePacket(
+            SpawnPlayerPacket::create($player)
+        );
+
         // Explicitly clear empty visible slots on slot reuse.
         for ($inventorySlot = 0; $inventorySlot <= 98; $inventorySlot++) {
             $entry = $player->getInventorySlot($inventorySlot) ?? [
@@ -728,10 +764,6 @@ $this->packetRegistry->register(
                 $entry['favoritedFlags']
             ));
         }
-
-        $target->queuePacket(
-            SpawnPlayerPacket::create($player)
-        );
 
         $target->queuePacket(
             $this->lastMovementPackets[$slot]
@@ -805,7 +837,7 @@ $this->packetRegistry->register(
     Packet $packet,
     int $tileX,
     int $tileY,
-    ClientSession $source
+    ?ClientSession $source = null
 ): void {
     $sectionX = intdiv(
         $tileX,
@@ -839,7 +871,12 @@ $this->packetRegistry->register(
             continue;
         }
 
-        $client->queuePacket($packet);
+        try {
+            $client->queuePacket($packet);
+        } catch (RuntimeException $exception) {
+            echo "[NETWORK] Client #{$client->getId()} output backlog." . PHP_EOL;
+            $client->closeAfterFlush();
+        }
     }
 }
 

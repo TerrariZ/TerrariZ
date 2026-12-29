@@ -44,6 +44,8 @@ final class ItemUseSoundPacket implements PacketInterface
             return;
         }
 
+        $server->synchronizeHeldItem($client);
+
         $server->broadcastToPlayers(
             self::create($playerId),
             $client

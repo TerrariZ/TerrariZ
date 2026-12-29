@@ -120,6 +120,9 @@ final class SpawnPlayerPacket implements PacketInterface
 
             $server->synchronizePlayerJoin($client);
 
+            $message = NetModulePacket::createPlayerJoin($player->getName());
+            $server->broadcastToPlayers($message);
+
             echo "[JOIN] {$player->getName()} joined the world.\n";
         } else {
             $server->broadcastToPlayers(self::create($player, $spawnContext), $client);

@@ -18,6 +18,52 @@ final class WorldTileRecordEditor
     // Expand this after validating the exact protocol 329 wall ID table.
     public const MAX_WALL_TYPE = 366;
 
+    /**
+     * Tree trunks and branches are framed terrain, not furniture.
+     * Restrict this exception to known tree tile IDs.
+     */
+    public static function isTreeType(?int $type): bool
+    {
+        return in_array($type, [5, 72, 323, 571, 583, 584, 585, 586,
+            587, 588, 589, 596, 616, 634], true);
+    }
+
+    public static function grassSubstrate(?int $type): ?int
+    {
+        return match ($type) {
+            2, 23, 109, 199 => 0, // dirt-based grasses
+            60, 70 => 59, // jungle and mushroom grass on mud
+            default => null,
+        };
+    }
+
+    public static function isSurfaceDecoration(?int $type): bool
+    {
+        return in_array($type, [3, 24, 61, 71, 73, 110, 113, 201,
+            185, 186, 187, 233, 647, 648, 649, 650, 651, 652], true);
+    }
+
+    /**
+     * Strip the covering grass but keep the underlying block and its
+     * shape, colour, coatings, wires, liquid and wall.
+     */
+    public static function stripGrass(string $record, array $frameImportant): ?string
+    {
+        $tile = self::decode($record, $frameImportant);
+        if ($tile === null) {
+            return null;
+        }
+
+        $substrate = self::grassSubstrate($tile['type']);
+        if ($substrate === null || self::isFramed($tile['type'], $frameImportant)
+            || self::isFramed($substrate, $frameImportant)) {
+            return null;
+        }
+
+        $tile['type'] = $substrate;
+        return self::encode($tile);
+    }
+
     public static function editBlock(
         string $record,
         array $frameImportant,
@@ -33,8 +79,11 @@ final class WorldTileRecordEditor
 
         $oldType = $tile['type'];
 
-        // Do not edit furniture or other objects that require frame data.
-        if ($oldType !== null && self::isFramed($oldType, $frameImportant)) {
+        // Trees and known ambient decorations are the only exceptions
+        // to the framed-object removal guard. Furniture stays protected.
+        if ($oldType !== null && self::isFramed($oldType, $frameImportant)
+            && !($type === null && (self::isTreeType($oldType)
+                || self::isSurfaceDecoration($oldType)))) {
             return null;
         }
 

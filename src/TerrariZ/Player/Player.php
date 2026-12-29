@@ -380,6 +380,24 @@ public function isInventorySlotBlocked(int $slotId): bool
     return (($this->inventory[$slotId]['favoritedFlags'] ?? 0) & 2) !== 0;
 }
 
+    /**
+     * Locked Encumbering Stone is item 4346; the unlocked form (5391)
+     * is a separate item. Banks, equipment and the trash slot do not count.
+     */
+    public function blocksItemPickup(): bool
+    {
+        for ($slot = 0; $slot <= 58; $slot++) {
+            $entry = $this->inventory[$slot] ?? null;
+
+            if ($entry !== null && $entry['netId'] === 4346
+                && $entry['stack'] > 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
 // ==============================
 // Player Spawn
 // Packet 12 - Spawn Player

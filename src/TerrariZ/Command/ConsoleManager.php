@@ -9,8 +9,8 @@ use Throwable;
 
 /**
  * Windows-safe local command transport.
- * A separate console.php process submits commands to this session's queue.
- * The server never blocks on STDIN or opens a remote admin port.
+ * A child PHP process reads the same terminal's STDIN.
+ * The main server only polls its local queue and executes commands.
  */
 final class ConsoleManager
 {
@@ -18,6 +18,9 @@ final class ConsoleManager
     private string $token;
     private string $queue;
     private float $lastPoll = 0.0;
+
+    /** @var resource|null */
+    private $inputProcess = null;
 
     public function __construct(private readonly CommandManager $commands)
     {
@@ -35,7 +38,83 @@ final class ConsoleManager
             throw new RuntimeException('Unable to initialize console queue.');
         }
 
-        echo "[CONSOLE] Open a second terminal and run php console.php\n";
+        $this->startInputWorker();
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Asynchronous terminal input
+    |--------------------------------------------------------------------------
+    */
+
+    private function startInputWorker(): void
+    {
+        $worker = \TERRARIZ_ROOT . '/ConsoleInputWorker.php';
+
+        if (
+            !function_exists('proc_open')
+            || !is_file($worker)
+            || !defined('STDIN')
+            || !defined('STDOUT')
+            || !defined('STDERR')
+        ) {
+            echo "[CONSOLE] Input worker unavailable. Use php console.php as a fallback.\n";
+            return;
+        }
+
+        $options = [];
+
+        if (PHP_OS_FAMILY === 'Windows') {
+            $options = [
+                'bypass_shell' => true,
+                'create_new_console' => false,
+            ];
+        }
+
+        try {
+            // Inherit the existing terminal handles. No additional
+            // command prompt window, shell or blocking stdout pipe.
+            $process = @proc_open(
+                [PHP_BINARY, $worker, $this->token],
+                [
+                    0 => STDIN,
+                    1 => STDOUT,
+                    2 => STDERR,
+                ],
+                $pipes,
+                \TERRARIZ_ROOT,
+                null,
+                $options
+            );
+
+            if (!is_resource($process)) {
+                throw new RuntimeException('Unable to launch the console input worker.');
+            }
+
+            $this->inputProcess = $process;
+
+            echo "[CONSOLE] Asynchronous console enabled. Type help.\n";
+        } catch (Throwable $exception) {
+            echo "[CONSOLE] " . $exception->getMessage() . "\n";
+            echo "[CONSOLE] Fallback: run php console.php in a second terminal.\n";
+        }
+    }
+
+    private function checkInputWorker(): void
+    {
+        if (!is_resource($this->inputProcess)) {
+            return;
+        }
+
+        $status = proc_get_status($this->inputProcess);
+
+        if (!$status['running']) {
+            proc_close($this->inputProcess);
+            $this->inputProcess = null;
+
+            echo "[CONSOLE] Input worker ended. Server is still running.\n";
+            echo "[CONSOLE] Fallback: run php console.php in a second terminal.\n";
+        }
     }
 
     public function poll(): bool
@@ -45,6 +124,8 @@ final class ConsoleManager
             return false;
         }
         $this->lastPoll = $now;
+
+        $this->checkInputWorker();
 
         $file = @fopen($this->queue, 'c+b');
         if ($file === false) {
@@ -93,6 +174,42 @@ final class ConsoleManager
         if (@file_get_contents($active) === $this->token) {
             @unlink($active);
         }
+        // The worker may be blocked waiting for Enter. It is a direct
+        // PHP child (not a shell), so terminate it before removing the queue.
+        if (is_resource($this->inputProcess)) {
+            $status = proc_get_status($this->inputProcess);
+
+            if ($status['running']) {
+                @proc_terminate($this->inputProcess);
+
+                $deadline = microtime(true) + 0.5;
+
+                do {
+                    usleep(20000);
+                    $status = proc_get_status($this->inputProcess);
+                } while ($status['running'] && microtime(true) < $deadline);
+            }
+
+            if ($status['running']) {
+                @proc_terminate($this->inputProcess, 9);
+
+                $deadline = microtime(true) + 0.5;
+
+                do {
+                    usleep(20000);
+                    $status = proc_get_status($this->inputProcess);
+                } while ($status['running'] && microtime(true) < $deadline);
+            }
+
+            // proc_close waits for the child. Only call it after it exits.
+            if (!$status['running']) {
+                proc_close($this->inputProcess);
+                $this->inputProcess = null;
+            } else {
+                echo "[CONSOLE] Warning: input worker did not exit.\n";
+            }
+        }
+
         @unlink($this->queue);
     }
 }

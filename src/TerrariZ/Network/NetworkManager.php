@@ -233,6 +233,7 @@ final class NetworkManager
                 }
             }
 
+            $this->server->getItemManager()->tick();
             $this->maintainConnections();
 
             if ($this->console?->poll()) {

@@ -62,12 +62,23 @@ final class ItemDropPacket implements PacketInterface
         }
 
         // A zero item type is the client's removal/pickup notification.
-        if ($id >= 0 && $id < 400 && $netId === 0) {
-            $server->getItemManager()->requestPickup($client, $id);
+        if ($id >= 0 && $id < 400) {
+            if ($netId === 0 || $stack === 0) {
+                $server->getItemManager()->requestPickup($client, $id);
+            } else {
+                $server->getItemManager()->updateReservedItem(
+                    $client, $id, $netId, $stack, $prefix, $x, $y
+                );
+            }
         }
 
-        // New-item sentinel (400), client physics, splitting and stack
-        // edits are deliberately not trusted yet.
+        // Mining notifications may arrive before or after ModifyTile.
+        // Sentinel 400 is only a hint, never a free item-spawn request.
+        if ($id === 400 && $stack > 0 && $netId > 0) {
+            $server->getItemManager()->getMiningDrops()->notify(
+                $client, $netId, $stack, $prefix, $x, $y
+            );
+        }
     }
 
     public static function create(ItemEntity $item): Packet

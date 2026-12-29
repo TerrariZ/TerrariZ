@@ -6,6 +6,7 @@ namespace TerrariZ\Item;
 
 use TerrariZ\Network\ClientSession;
 use TerrariZ\NetworkProtocol\ItemDropPacket;
+use TerrariZ\NetworkProtocol\ItemOwnerPacket;
 use TerrariZ\Server\Server;
 
 final class ItemManager
@@ -17,6 +18,16 @@ final class ItemManager
 
     private const PICKUP_DISTANCE = 256.0;
     private const REUSE_DELAY = 3.0;
+    private const OWNER_POLL_INTERVAL = 0.20;
+    private const OWNER_REFRESH_INTERVAL = 1.0;
+
+    /** @var array<int, ClientSession> */
+    private array $owners = [];
+
+    /** @var array<int, float> */
+    private array $ownerSentAt = [];
+
+    private float $lastOwnerPoll = 0.0;
 
     /** @var array<int, ItemEntity> */
     private array $items = [];
@@ -26,7 +37,17 @@ final class ItemManager
 
     private int $nextId = 0;
 
-    public function __construct(private readonly Server $server) {}
+    private readonly MiningDropTracker $miningDrops;
+
+    public function __construct(private readonly Server $server)
+    {
+        $this->miningDrops = new MiningDropTracker($this);
+    }
+
+    public function getMiningDrops(): MiningDropTracker
+    {
+        return $this->miningDrops;
+    }
 
     public function getCount(): int
     {
@@ -35,12 +56,12 @@ final class ItemManager
 
     public static function validStack(int $netId, int $stack): bool
     {
-        // Only dirt and stone have verified stack limits in this initial
-        // registry. Other console-issued items are limited to one.
+        // Known stackable terrain materials; unverified equipment and
+        // other item types remain limited to a stack of one.
         return $netId > 0
             && $netId <= self::MAX_ITEM_TYPE
             && $stack >= 1
-            && $stack <= (in_array($netId, [2, 3], true) ? 9999 : 1);
+            && $stack <= (in_array($netId, [2, 3, 9, 176, 183, 619, 620, 621, 911, 2503, 2504, 5215], true) ? 9999 : 1);
     }
 
     public function spawn(
@@ -84,6 +105,7 @@ final class ItemManager
             $item = new ItemEntity($id, $netId, $stack, $prefix, $x, $y);
             $this->items[$id] = $item;
             $this->server->broadcastToPlayers(ItemDropPacket::create($item));
+            $this->updateOwner($item, $this->server->getOnlinePlayers(), $now);
 
             echo "[ITEM] Spawned #{$id} | NetID {$netId} x{$stack}\n";
             return $item;
@@ -97,41 +119,187 @@ final class ItemManager
     {
         foreach ($this->items as $item) {
             $client->queuePacket(ItemDropPacket::create($item));
+            $client->queuePacket(ItemOwnerPacket::create(
+                $item->id,
+                ($this->owners[$item->id] ?? null)?->getPlayerSlot() ?? ItemOwnerPacket::NO_OWNER,
+                $item->x,
+                $item->y
+            ));
         }
     }
 
+    public function tick(): void
+    {
+        $now = hrtime(true) / 1_000_000_000;
+        if ($now - $this->lastOwnerPoll < self::OWNER_POLL_INTERVAL) {
+            return;
+        }
+
+        $this->lastOwnerPoll = $now;
+        if ($this->items === []) {
+            return;
+        }
+
+        $players = $this->server->getOnlinePlayers();
+
+        foreach ($this->items as $item) {
+            $this->updateOwner($item, $players, $now);
+        }
+    }
+
+    private function distance(ClientSession $client, ItemEntity $item): float
+    {
+        $player = $client->getPlayer();
+
+        return $player === null ? INF : hypot(
+            $player->getPositionX() - $item->x,
+            $player->getPositionY() - $item->y
+        );
+    }
+
+    private function eligible(ClientSession $client, ItemEntity $item): bool
+    {
+        $player = $client->getPlayer();
+        return $player !== null && $player->hasSpawned() && !$client->isClosing()
+            && !$player->blocksItemPickup()
+            && $this->distance($client, $item) <= self::PICKUP_DISTANCE;
+    }
+
+    private function mayFit(ClientSession $client, ItemEntity $item): bool
+    {
+        $player = $client->getPlayer();
+        // Ordinary inventory slots only. Let the vanilla client decide
+        // the exact stacking limit, special slots and pickup behaviour.
+        for ($slot = 0; $slot < 50; $slot++) {
+            $entry = $player->getInventorySlot($slot);
+            if ($player->isInventorySlotBlocked($slot)) {
+                continue;
+            }
+            if ($entry === null || $entry['stack'] <= 0 || $entry['netId'] === 0
+                || ($entry['netId'] === $item->netId
+                    && $entry['prefix'] === $item->prefix
+                    && $entry['stack'] < 9999)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private function updateOwner(ItemEntity $item, array $players, float $now): void
+    {
+        $id = $item->id;
+        $old = $this->owners[$id] ?? null;
+        $owner = null;
+
+        // Keep a valid reservation stable while the client draws the item
+        // toward itself. Do not reassign in the middle of a pickup.
+        if ($old !== null && $this->eligible($old, $item)
+            && ($this->mayFit($old, $item)
+                || $now - ($this->ownerSentAt[$id] ?? 0.0) < self::OWNER_REFRESH_INTERVAL)) {
+            $owner = $old;
+        } else {
+            $nearest = self::PICKUP_DISTANCE;
+            foreach ($players as $candidate) {
+                $distance = $this->distance($candidate, $item);
+                if ($distance <= self::PICKUP_DISTANCE
+                    && ($owner === null || $distance < $nearest)
+                    && $this->eligible($candidate, $item)
+                    && $this->mayFit($candidate, $item)) {
+                    $nearest = $distance;
+                    $owner = $candidate;
+                }
+            }
+        }
+
+        if ($owner !== null) {
+            $this->owners[$id] = $owner;
+        } else {
+            unset($this->owners[$id]);
+        }
+
+        if (!isset($this->ownerSentAt[$id]) || $old !== $owner
+            || ($owner !== null && $now - $this->ownerSentAt[$id] >= self::OWNER_REFRESH_INTERVAL)) {
+            $this->ownerSentAt[$id] = $now;
+            $this->server->broadcastToPlayers(ItemOwnerPacket::create(
+                $id,
+                $owner?->getPlayerSlot() ?? ItemOwnerPacket::NO_OWNER,
+                $item->x,
+                $item->y
+            ));
+            if ($old !== $owner) {
+                $ownerSlot = $owner?->getPlayerSlot() ?? ItemOwnerPacket::NO_OWNER;
+                echo "[ITEM] Entity #{$id} reserved for player {$ownerSlot}." . PHP_EOL;
+            }
+        }
+    }
+
+    public function updateReservedItem(
+        ClientSession $client,
+        int $id,
+        int $netId,
+        int $stack,
+        int $prefix,
+        float $x,
+        float $y
+    ): void {
+        $item = $this->items[$id] ?? null;
+
+        if ($item === null || ($this->owners[$id] ?? null) !== $client
+            || !$this->eligible($client, $item)
+            || $netId !== $item->netId || $prefix !== $item->prefix
+            || $stack < 1 || $stack > $item->stack
+            || !is_finite($x) || !is_finite($y)
+            || hypot($x - $item->x, $y - $item->y) > self::PICKUP_DISTANCE) {
+            return;
+        }
+
+        $world = $this->server->getWorld();
+        if ($x < 0 || $y < 0 || $x >= $world->getWidth() * 16 || $y >= $world->getHeight() * 16) {
+            return;
+        }
+        if ($x === $item->x && $y === $item->y && $stack === $item->stack) {
+            return;
+        }
+
+        $updated = new ItemEntity($id, $netId, $stack, $prefix, $x, $y);
+        $this->items[$id] = $updated;
+        $this->server->broadcastToPlayers(ItemDropPacket::create($updated), $client);
+        $this->server->broadcastToPlayers(ItemOwnerPacket::create(
+            $id, $client->getPlayerSlot(), $updated->x, $updated->y
+        ), $client);
+    }
+
     /**
-     * Prototype client-assisted pickup: vanilla applies the inventory
-     * change locally and sends #5. Do not award a second stack here.
+     * Vanilla owns the pickup animation and places the item in inventory,
+     * then synchronizes the resulting slots through #5. Never add the
+     * stack a second time when accepting #21/#151.
      */
     public function requestPickup(ClientSession $client, int $itemId): bool
     {
         $item = $this->items[$itemId] ?? null;
-        $player = $client->getPlayer();
-
-        if ($item === null || $player === null || !$player->hasSpawned()
-            || $client->isClosing()) {
+        if ($item === null) {
             return false;
         }
 
-        $distance = hypot(
-            $player->getPositionX() - $item->x,
-            $player->getPositionY() - $item->y
-        );
-
-        if (!is_finite($distance) || $distance > self::PICKUP_DISTANCE) {
-            // Reassert server existence to a client outside the allowed area.
-            $client->queuePacket(ItemDropPacket::create($item));
+        if (($this->owners[$itemId] ?? null) !== $client || !$this->eligible($client, $item)) {
+            $this->updateOwner($item, $this->server->getOnlinePlayers(), hrtime(true) / 1_000_000_000);
+            if (!$client->isClosing()) {
+                $client->queuePacket(ItemDropPacket::create($item));
+                $client->queuePacket(ItemOwnerPacket::create(
+                    $itemId,
+                    ($this->owners[$itemId] ?? null)?->getPlayerSlot() ?? ItemOwnerPacket::NO_OWNER,
+                    $item->x,
+                    $item->y
+                ));
+            }
             return false;
         }
 
-        // This mutation occurs before broadcasting, so two pickup messages
-        // cannot claim the same live entity within the server event loop.
-        unset($this->items[$itemId]);
+        unset($this->items[$itemId], $this->owners[$itemId], $this->ownerSentAt[$itemId]);
         $this->retiredAt[$itemId] = hrtime(true) / 1_000_000_000;
 
         $this->server->broadcastToPlayers(ItemDropPacket::createRemoval($item));
-        echo "[ITEM] {$player->getName()} collected entity #{$itemId}.\n";
+        echo "[ITEM] {$client->getPlayer()->getName()} collected entity #{$itemId}.\n";
 
         return true;
     }
