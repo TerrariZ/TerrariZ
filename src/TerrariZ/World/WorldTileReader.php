@@ -9,6 +9,11 @@ use TerrariZ\Server\ServerConfig;
 
 final class WorldTileReader
 {
+    // Maximum encoded record: 4 header + 2 type + 4 frame +
+    // 1 tile paint + 1 wall + 1 wall paint + 1 liquid +
+    // 1 extended wall + 2 RLE bytes.
+    private const MAX_RUN_BYTES = 17;
+
     public static function read(
         WorldFileReader $reader,
         WorldFileHeader $header,
@@ -58,6 +63,12 @@ final class WorldTileReader
 
         $tileReader = new WorldFileReader($tileData);
 
+        // The direct scanner needs no per-field bounds check when an
+        // entire maximum-sized record fits. Near the end, use the
+        // original checked reader to reject truncated records safely.
+        $offset = 0;
+        $safeLimit = $sectionLength - self::MAX_RUN_BYTES;
+
         $columnOffsets = [];
 
         $totalTiles = 0;
@@ -79,17 +90,98 @@ final class WorldTileReader
         }
 
         for ($x = 0; $x < $width; $x++) {
-            $columnOffsets[$x] = $tileReader->getOffset();
+            $columnOffsets[$x] = $offset;
             $y = 0;
 
             while ($y < $height) {
-                $tileOffset = $tileReader->getOffset();
-
+                $tileOffset = $offset;
                 try {
-                    [$runLength, $active, $hasWall, $hasLiquid] = self::scanRun(
-                        $tileReader,
-                        $frameImportant
-                    );
+                    if ($offset > $safeLimit) {
+                        // Checked fallback for the final few bytes.
+                        $tileReader->seek($offset);
+                        [$runLength, $active, $hasWall, $hasLiquid] = self::scanRun(
+                            $tileReader,
+                            $frameImportant
+                        );
+                        $offset = $tileReader->getOffset();
+                    } else {
+                        // Startup-only fast path: read directly from the
+                        // existing tile section without allocating substrings
+                        // or returning a temporary array per encoded run.
+                        $header1 = ord($tileData[$offset++]);
+                        $header2 = ($header1 & 0x01)
+                            ? ord($tileData[$offset++])
+                            : 0;
+                        $header3 = ($header2 & 0x01)
+                            ? ord($tileData[$offset++])
+                            : 0;
+
+                        if ($header3 & 0x01) {
+                            ++$offset; // Fourth header.
+                        }
+
+                        $active = ($header1 & 0x02) !== 0;
+
+                        if ($active) {
+                            $tileType = ord($tileData[$offset++]);
+                            if ($header1 & 0x20) {
+                                $tileType |= ord($tileData[$offset++]) << 8;
+                            }
+
+                            if (!array_key_exists($tileType, $frameImportant)) {
+                                throw new RuntimeException(
+                                    "Unknown tile frame entry: {$tileType}"
+                                );
+                            }
+
+                            if ($frameImportant[$tileType]) {
+                                $offset += 4;
+                            }
+
+                            if ($header3 & 0x08) {
+                                ++$offset; // Tile paint.
+                            }
+                        }
+
+                        $wallType = 0;
+                        if ($header1 & 0x04) {
+                            $wallType = ord($tileData[$offset++]);
+
+                            if ($header3 & 0x10) {
+                                ++$offset; // Wall paint.
+                            }
+                        }
+
+                        $hasLiquid = false;
+                        if ($header1 & 0x18) {
+                            $hasLiquid = ord($tileData[$offset++]) > 0;
+                        }
+
+                        if ($header3 & 0x40) {
+                            $wallType |= ord($tileData[$offset++]) << 8;
+                        }
+
+                        $hasWall = $wallType !== 0;
+
+                        $rleType = $header1 >> 6;
+                        $additionalTiles = 0;
+
+                        if ($rleType === 1) {
+                            $additionalTiles = ord($tileData[$offset++]);
+                        } elseif ($rleType >= 2) {
+                            $additionalTiles = ord($tileData[$offset++]);
+                            $additionalTiles |= ord($tileData[$offset++]) << 8;
+
+                            if ($additionalTiles >= 32768) {
+                                $additionalTiles -= 65536;
+                                throw new RuntimeException(
+                                    "Invalid tile RLE count: {$additionalTiles}"
+                                );
+                            }
+                        }
+
+                        $runLength = $additionalTiles + 1;
+                    }
 
                     if ($runLength > $height - $y) {
                         throw new RuntimeException('Tile run exceeds column height.');
@@ -127,8 +219,7 @@ final class WorldTileReader
         }
 
         // Final sentinel for the last column.
-        $columnOffsets[$width] =
-            $tileReader->getOffset();
+        $columnOffsets[$width] = $offset;
 
         if ($totalTiles !== $width * $height) {
             throw new RuntimeException(
@@ -136,11 +227,11 @@ final class WorldTileReader
             );
         }
 
-        if ($tileReader->getOffset() !== $sectionLength) {
+        if ($offset !== $sectionLength) {
             throw new RuntimeException(
                 'Tile section boundary mismatch. '
                 . "Expected {$sectionLength} bytes, read "
-                . $tileReader->getOffset()
+                . $offset
                 . ' bytes.'
             );
         }
