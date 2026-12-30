@@ -42,7 +42,7 @@ try {
 } finally {
     $plugins->shutdown();
 }
-
+echo "[SERVER] Server stopped." . PHP_EOL;
 } catch (Throwable $exception) {
 
     echo "[FATAL] " . $exception->getMessage() . PHP_EOL;
