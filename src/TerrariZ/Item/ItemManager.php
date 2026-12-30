@@ -27,6 +27,9 @@ final class ItemManager
     /** @var array<int, float> */
     private array $ownerSentAt = [];
 
+    /** @var array<int,array{target:ClientSession,expires:float}> */
+    private array $commandGrants = [];
+
     private float $lastOwnerPoll = 0.0;
 
     /** @var array<int, ItemEntity> */
@@ -115,6 +118,88 @@ final class ItemManager
         return null;
     }
 
+    /**
+     * Queue a private reservation for a command grant. The caller must
+     * validate the item against the catalog and preflight inventory space.
+     * Vanilla performs pickup; do not also inject inventory slot packets.
+     */
+    public function spawnCommandGrant(ClientSession $target, int $netId, int $amount, int $maxStack): int
+    {
+        $player = $target->getPlayer();
+        $slot = $target->getPlayerSlot();
+        $world = $this->server->getWorld();
+        if ($player === null || $slot === null || $target->isClosing()
+            || ($this->server->getOnlinePlayers()[$slot] ?? null) !== $target
+            || $player->blocksItemPickup()) {
+            throw new \RuntimeException('Recipient cannot currently pick up items.');
+        }
+        if ($netId < 1 || $netId > 32767 || $amount < 1 || $amount > 9999
+            || $maxStack < 1 || $maxStack > 9999) {
+            throw new \RuntimeException('Invalid command item grant.');
+        }
+        $x = $player->getPositionX();
+        $y = $player->getPositionY() + 16.0;
+        if (!is_finite($x) || !is_finite($y) || $x < 0 || $y < 0
+            || $x >= $world->getWidth() * 16 || $y >= $world->getHeight() * 16) {
+            throw new \RuntimeException('Recipient position is not valid for item pickup.');
+        }
+
+        $now = hrtime(true) / 1_000_000_000;
+        $required = intdiv($amount + $maxStack - 1, $maxStack);
+        $ids = [];
+        $cursor = $this->nextId;
+        for ($i = 0; $i < self::MAX_ITEMS && count($ids) < $required; ++$i) {
+            $id = $cursor;
+            $cursor = ($cursor + 1) % self::MAX_ITEMS;
+            if (!isset($this->items[$id])
+                && (!isset($this->retiredAt[$id])
+                    || $now - $this->retiredAt[$id] >= self::REUSE_DELAY)) {
+                $ids[] = $id;
+            }
+        }
+        if (count($ids) !== $required) {
+            throw new \RuntimeException('Not enough world item slots. Nothing was granted.');
+        }
+
+        // Preflight the recipient queue before committing any entities.
+        $prepared = [];
+        $bytes = 0;
+        $remaining = $amount;
+        foreach ($ids as $id) {
+            $count = min($remaining, $maxStack);
+            $remaining -= $count;
+            $item = new ItemEntity($id, $netId, $count, 0, $x, $y);
+            $dropPacket = ItemDropPacket::create($item);
+            $ownerPacket = ItemOwnerPacket::create($id, $slot, $x, $y);
+            $bytes += strlen($dropPacket->encode()) + strlen($ownerPacket->encode());
+            $prepared[$id] = [$item, $dropPacket, $ownerPacket];
+        }
+        if (strlen($target->getOutgoingData()) + $bytes > 1048576) {
+            throw new \RuntimeException('Recipient network queue is full. Try again.');
+        }
+        $this->nextId = $cursor;
+
+        foreach ($prepared as $id => [$item, $dropPacket, $ownerPacket]) {
+            unset($this->retiredAt[$id]);
+            $this->items[$id] = $item;
+            $this->owners[$id] = $target;
+            $this->ownerSentAt[$id] = $now;
+            $this->commandGrants[$id] = ['target' => $target, 'expires' => $now + 20.0];
+
+            $this->server->broadcastToPlayers($dropPacket);
+            $this->server->broadcastToPlayers($ownerPacket);
+        }
+        return count($prepared);
+    }
+
+    private function expireCommandGrant(ItemEntity $item, float $now): void
+    {
+        $id = $item->id;
+        unset($this->items[$id], $this->owners[$id], $this->ownerSentAt[$id], $this->commandGrants[$id]);
+        $this->retiredAt[$id] = $now;
+        $this->server->broadcastToPlayers(ItemDropPacket::createRemoval($item));
+    }
+
     public function synchronize(ClientSession $client): void
     {
         foreach ($this->items as $item) {
@@ -188,6 +273,25 @@ final class ItemManager
     private function updateOwner(ItemEntity $item, array $players, float $now): void
     {
         $id = $item->id;
+        $grant = $this->commandGrants[$id] ?? null;
+        if ($grant !== null) {
+            $recipient = $grant['target'];
+            $slot = $recipient->getPlayerSlot();
+            if ($now >= $grant['expires'] || $recipient->isClosing()
+                || $slot === null || ($players[$slot] ?? null) !== $recipient) {
+                $this->expireCommandGrant($item, $now);
+                return;
+            }
+            $this->owners[$id] = $recipient;
+            if ($now - ($this->ownerSentAt[$id] ?? 0.0) >= self::OWNER_REFRESH_INTERVAL) {
+                $this->ownerSentAt[$id] = $now;
+                $this->server->broadcastToPlayers(ItemOwnerPacket::create(
+                    $id, $slot, $item->x, $item->y
+                ));
+            }
+            return;
+        }
+
         $old = $this->owners[$id] ?? null;
         $owner = null;
 
@@ -244,6 +348,12 @@ final class ItemManager
     ): void {
         $item = $this->items[$id] ?? null;
 
+        $grant = $this->commandGrants[$id] ?? null;
+        if ($grant !== null && ($grant['target'] !== $client
+            || hrtime(true) / 1_000_000_000 >= $grant['expires'])) {
+            return;
+        }
+
         if ($item === null || ($this->owners[$id] ?? null) !== $client
             || !$this->eligible($client, $item)
             || $netId !== $item->netId || $prefix !== $item->prefix
@@ -281,6 +391,21 @@ final class ItemManager
             return false;
         }
 
+        $grant = $this->commandGrants[$itemId] ?? null;
+        if ($grant !== null) {
+            $now = hrtime(true) / 1_000_000_000;
+            $target = $grant['target'];
+            $slot = $target->getPlayerSlot();
+            if ($now >= $grant['expires'] || $target->isClosing()
+                || $slot === null || ($this->server->getOnlinePlayers()[$slot] ?? null) !== $target) {
+                $this->expireCommandGrant($item, $now);
+                return false;
+            }
+            if ($target !== $client) {
+                return false;
+            }
+        }
+
         if (($this->owners[$itemId] ?? null) !== $client || !$this->eligible($client, $item)) {
             $this->updateOwner($item, $this->server->getOnlinePlayers(), hrtime(true) / 1_000_000_000);
             if (!$client->isClosing()) {
@@ -295,7 +420,7 @@ final class ItemManager
             return false;
         }
 
-        unset($this->items[$itemId], $this->owners[$itemId], $this->ownerSentAt[$itemId]);
+        unset($this->items[$itemId], $this->owners[$itemId], $this->ownerSentAt[$itemId], $this->commandGrants[$itemId]);
         $this->retiredAt[$itemId] = hrtime(true) / 1_000_000_000;
 
         $this->server->broadcastToPlayers(ItemDropPacket::createRemoval($item));

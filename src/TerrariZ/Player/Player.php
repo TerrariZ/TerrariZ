@@ -4,8 +4,16 @@ declare(strict_types=1);
 
 namespace TerrariZ\Player;
 
-final class Player
+use TerrariZ\Permission\Permissible;
+use TerrariZ\Permission\PermissionAttachment;
+use TerrariZ\Permission\PermissionManager;
+use TerrariZ\Plugin\Plugin;
+
+
+final class Player implements Permissible
 {
+    private ?PermissionManager $permissionManager = null;
+
     private string $name = '';
 
     private int $skinVariant = 0;
@@ -92,6 +100,58 @@ private int $spawnContext = 0;
     public function __construct(
         private readonly int $id
     ) {}
+
+    // ==============================
+    // Permissions
+    // ==============================
+
+    /** @internal Called once by Server when the player slot is allocated. */
+    public function initializePermissions(PermissionManager $manager): void
+    {
+        if ($this->permissionManager !== null) {
+            if ($this->permissionManager !== $manager) {
+                throw new \LogicException('Player already has a permission manager.');
+            }
+            return;
+        }
+
+        $manager->attachPlayer($this);
+        $this->permissionManager = $manager;
+    }
+
+    public function hasPermission(string $permission): bool
+    {
+        return $this->permissionManager?->hasPermission($this, $permission) ?? false;
+    }
+
+    public function isOp(): bool
+    {
+        return $this->permissionManager?->isOperator($this) ?? false;
+    }
+
+    public function setOp(bool $value): void
+    {
+        $this->requirePermissionManager()->setOperator($this, $value);
+    }
+
+    public function addAttachment(
+        Plugin $plugin,
+        ?string $permission = null,
+        bool $value = true
+    ): PermissionAttachment {
+        return $this->requirePermissionManager()->addAttachment($this, $plugin, $permission, $value);
+    }
+
+    public function removeAttachment(PermissionAttachment $attachment): void
+    {
+        $this->requirePermissionManager()->removeAttachment($this, $attachment);
+    }
+
+    private function requirePermissionManager(): PermissionManager
+    {
+        return $this->permissionManager
+            ?? throw new \LogicException('Player has no permission manager.');
+    }
 
     // ==============================
     // Player Identity

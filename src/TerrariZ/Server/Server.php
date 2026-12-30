@@ -52,6 +52,8 @@ use TerrariZ\Event\EventManager;
 
 use TerrariZ\Event\Player\PlayerQuitEvent;
 use TerrariZ\Event\Server\ServerStartEvent;
+
+use TerrariZ\Permission\PermissionManager;
 final class Server
 {
 
@@ -66,6 +68,10 @@ final class Server
     private ItemManager $itemManager;
     private float $startedAt;
     private readonly PluginManager $pluginManager;
+    private readonly PermissionManager $permissionManager;
+
+    private ?\TerrariZ\Command\CommandManager $commandManager = null;
+
 
     /** @var array<int, array<string, bool>> Client ID => queued sections */
     private array $queuedSections = [];
@@ -106,6 +112,11 @@ final class Server
         $this->packetRegistry = new PacketRegistry();
 
         $this->registerPackets();
+        $this->permissionManager = new PermissionManager(
+    \TERRARIZ_ROOT . '/permissions.json'
+);
+
+echo "[PERMISSION] Permission manager initialized." . PHP_EOL;
 $this->pluginManager = new PluginManager(
     $this,
     \TERRARIZ_ROOT . '/plugins',
@@ -181,7 +192,17 @@ $this->packetRegistry->register(
             if (!isset($this->playerSlots[$slot])) {
                 $this->playerSlots[$slot] = $client;
 
-                $client->setPlayerSlot($slot);
+               if ($client->getPlayer() !== null) {
+    $this->permissionManager->detachPlayer(
+        $client->getPlayer()
+    );
+}
+
+$client->setPlayerSlot($slot);
+
+$client->getPlayer()?->initializePermissions(
+    $this->permissionManager
+);
 if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
                 echo "[SLOT] Assigned player slot {$slot} to client #"
                     . $client->getId()
@@ -229,41 +250,36 @@ if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
 }
     }
 
-   public function releasePlayerSlot(
-    ClientSession $client
-): void {
+   public function releasePlayerSlot(ClientSession $client): void
+{
     $clientId = $client->getId();
+    $slot = $client->getPlayerSlot();
+    $player = $client->getPlayer();
 
+    // Clear client-specific world streaming data.
     unset(
         $this->queuedSections[$clientId],
         $this->lastSectionCenters[$clientId]
     );
 
-    $slot = $client->getPlayerSlot();
-
-    if ($slot === null) {
-        return;
-    }
-
-    if (($this->playerSlots[$slot] ?? null) === $client) {
-        unset(
-            $this->playerSlots[$slot],
-            $this->essentialTileRequests[$slot],
-            $this->lastMovementPackets[$slot]
-        );
-
-        $player = $client->getPlayer();
-
+    if (
+        $slot !== null
+        && ($this->playerSlots[$slot] ?? null) === $client
+    ) {
         if ($player !== null && $player->hasSpawned()) {
+
+            // Dispatch the quit event.
+            $event = new PlayerQuitEvent($player, $client);
+
+            $this->getEventManager()->dispatch($event);
+
+            // Notify other clients.
             $this->broadcastToPlayers(
                 PlayerActivePacket::create($slot, false),
                 $client
             );
 
-            $event = new PlayerQuitEvent($player, $client);
-
-            $this->getEventManager()->dispatch($event);
-
+            // Broadcast the quit announcement.
             if ($event->getMessage() !== null) {
                 $this->broadcastToPlayers(
                     NetModulePacket::createChat(
@@ -276,6 +292,13 @@ if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             }
         }
 
+        // Release server-side player data.
+        unset(
+            $this->playerSlots[$slot],
+            $this->essentialTileRequests[$slot],
+            $this->lastMovementPackets[$slot]
+        );
+
         if (ServerConfig::DEBUG_MODE) {
             echo "[WORLD] Cleared essential tile request "
                 . "for player slot {$slot}."
@@ -284,8 +307,14 @@ if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[SLOT] Released player slot {$slot}."
                 . PHP_EOL;
         }
-    } 
+    }
 
+    // Detach permissions after the quit event.
+    if ($player !== null) {
+        $this->permissionManager->detachPlayer($player);
+    }
+
+    // Clear the client slot last.
     $client->setPlayerSlot(null);
 }
 
@@ -854,7 +883,10 @@ if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
     | Accessors
     |--------------------------------------------------------------------------
     */
-
+public function getPermissionManager(): PermissionManager
+{
+    return $this->permissionManager;
+}
     public function getPacketRegistry(): PacketRegistry
     {
         return $this->packetRegistry;
@@ -864,6 +896,13 @@ if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
 {
     return $this->pluginManager;
 }
+
+
+public function getCommandManager(): \TerrariZ\Command\CommandManager
+{
+    return $this->commandManager ??= new \TerrariZ\Command\CommandManager($this);
+}
+
 
 public function getEventManager(): EventManager
 {

@@ -96,23 +96,34 @@ final class NetModulePacket implements PacketInterface
 
         $this->lastChatAt[$client] = $now;
 
-        // Only the ordinary chat command is supported at this stage.
-        // In-game chat is never allowed to run server console commands.
-        if ($command !== 'Say') {
-            $client->queuePacket(
-                self::createChat(
-                    self::SERVER_AUTHOR,
-                    'That chat command is not supported yet.',
-                    255,
-                    190,
-                    80
-                )
-            );
+        // Route slash-prefixed chat or a named text-module command through
+        // the player sender, never the trusted console entry point.
+        $message = trim($message);
 
+        if ($command !== 'Say') {
+            if (preg_match('/\A[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}\z/', $command) !== 1) {
+                return;
+            }
+
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
+                echo "[COMMAND] Named text-module command: {$command}\n";
+            }
+            $server->getCommandManager()->dispatchPlayer(
+                $client,
+                '/' . $command . ($message === '' ? '' : ' ' . $message)
+            );
             return;
         }
 
-        $message = trim($message);
+        if (str_starts_with($message, '/')) {
+            if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
+                $label = explode(' ', substr($message, 1), 2)[0];
+                $label = preg_replace('/[^a-zA-Z0-9_-]/', '', $label) ?? '';
+                echo "[COMMAND] Slash command received: " . substr($label, 0, 32) . PHP_EOL;
+            }
+            $server->getCommandManager()->dispatchPlayer($client, $message);
+            return;
+        }
 
         if (
             $message === ''

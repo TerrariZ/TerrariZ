@@ -10,7 +10,7 @@ use RuntimeException;
  * Edits one uncompressed tile record, preserving unrelated layers.
  *
  * The record contains the tile headers and payload, but no RLE suffix.
- * Framed objects and nonzero placement styles require separate handlers.
+ * Multi-cell objects still require separate handlers.
  */
 final class WorldTileRecordEditor
 {
@@ -64,6 +64,86 @@ final class WorldTileRecordEditor
         return self::encode($tile);
     }
 
+    /**
+     * Only single-cell framed placement is supported here. Multi-tile
+     * furniture, containers and tile entities need separate validation.
+     */
+    public static function isSupportedFramedCell(?int $type): bool
+    {
+        return in_array($type, [4, 19], true); // Torch, platform.
+    }
+
+    /**
+     * Packet 17 carries a style, not frame coordinates. Use a base frame
+     * provisionally; packet 20 can replace it with the client's exact frame.
+     */
+    public static function provisionalFrame(int $type, int $style): ?array
+    {
+        if (!self::isSupportedFramedCell($type) || $style < 0 || $style > 255) {
+            return null;
+        }
+        // Conservative base-frame conventions for these two single-cell
+        // types. Neighbor/orientation framing is handled on the client.
+        return [0, $style * ($type === 4 ? 22 : 18)];
+    }
+
+    public static function editFramedCell(
+        string $record,
+        array $frameImportant,
+        int $type,
+        int $frameX,
+        int $frameY,
+        bool $replace = false,
+        bool $updateExisting = true
+    ): ?string {
+        if (!self::isSupportedFramedCell($type)
+            || !isset($frameImportant[$type]) || !$frameImportant[$type]
+            || $frameX < 0 || $frameX > 32767
+            || $frameY < 0 || $frameY > 32767) {
+            return null;
+        }
+
+        $tile = self::decode($record, $frameImportant);
+        if ($tile === null) {
+            return null;
+        }
+
+        $oldType = $tile['type'];
+        if ($oldType === $type) {
+            // Duplicate placement must not reset previously received
+            // exact frames or clear the tile's paint/shape/coatings.
+            if (!$updateExisting) {
+                return $record;
+            }
+            $tile['frame'] = pack('vv', $frameX, $frameY);
+            return self::encode($tile);
+        }
+
+        if (($tile['h3'] & 0x06) !== 0) {
+            return null;
+        }
+
+        if ($oldType !== null) {
+            if (!$replace || self::isFramed($oldType, $frameImportant)
+                || ($tile['h2'] & 0x70) !== 0
+                || $tile['blockPaint'] !== ''
+                || ($tile['h4'] & 0x0A) !== 0) {
+                return null;
+            }
+        } elseif ($replace) {
+            return null;
+        }
+
+        $tile['type'] = $type;
+        $tile['frame'] = pack('vv', $frameX, $frameY);
+        $tile['blockPaint'] = '';
+        $tile['h2'] &= ~0x70;
+        $tile['h3'] &= ~0x04;
+        $tile['h4'] &= ~0x0A;
+
+        return self::encode($tile);
+    }
+
     public static function editBlock(
         string $record,
         array $frameImportant,
@@ -71,6 +151,15 @@ final class WorldTileRecordEditor
         int $style = 0,
         bool $replace = false
     ): ?string {
+        if ($type !== null && self::isSupportedFramedCell($type)
+            && !empty($frameImportant[$type])) {
+            $frame = self::provisionalFrame($type, $style);
+            return $frame === null ? null : self::editFramedCell(
+                $record, $frameImportant, $type, $frame[0], $frame[1],
+                $replace, false
+            );
+        }
+
         $tile = self::decode($record, $frameImportant);
 
         if ($tile === null) {
@@ -79,11 +168,12 @@ final class WorldTileRecordEditor
 
         $oldType = $tile['type'];
 
-        // Trees and known ambient decorations are the only exceptions
-        // to the framed-object removal guard. Furniture stays protected.
+        // Trees, known ambient decorations and supported single-cell
+        // framed tiles may be removed. Furniture stays protected.
         if ($oldType !== null && self::isFramed($oldType, $frameImportant)
             && !($type === null && (self::isTreeType($oldType)
-                || self::isSurfaceDecoration($oldType)))) {
+                || self::isSurfaceDecoration($oldType)
+                || self::isSupportedFramedCell($oldType)))) {
             return null;
         }
 

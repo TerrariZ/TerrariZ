@@ -76,7 +76,7 @@ if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
         
         try {
             try {
-                $this->console = new ConsoleManager(new CommandManager($this->server));
+                $this->console = new ConsoleManager($this->server->getCommandManager());
             } catch (Throwable $exception) {
                 echo "[CONSOLE] Disabled: " . $exception->getMessage() . PHP_EOL;
             }

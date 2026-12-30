@@ -96,6 +96,17 @@ final class ModifyTilePacket implements PacketInterface
             return;
         }
 
+        $framedPlacement = in_array($action, [self::PLACE_TILE, self::REPLACE_TILE], true)
+            && WorldTileRecordEditor::isSupportedFramedCell($flags)
+            && $tiles->isFrameImportant($flags);
+
+        if ($framedPlacement && hypot(
+            $player->getPositionX() - $x * 16.0,
+            $player->getPositionY() - $y * 16.0
+        ) > 512.0) {
+            return;
+        }
+
         $killBlock = in_array($action, [
             self::KILL_TILE, self::KILL_TILE_NO_ITEM, self::KILL_TILE_ALTERNATE,
         ], true);
@@ -167,7 +178,7 @@ final class ModifyTilePacket implements PacketInterface
         if (!$changed) {
             if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             echo "[TILE] Edit not applied at {$x}, {$y} "
-                . "(unchanged or unsupported).\n";
+                . "(action {$action}, type/flags {$flags}, style {$style}; unchanged or unsupported).\n";
             }
             return;
         }
@@ -180,9 +191,18 @@ if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
             . $tiles->getModifiedTileCount()
             . PHP_EOL;
 }
-        // The exact resulting tile is sent to everyone, including
-        // the editor. No secondary client-side item drop is generated.
-        TileSquarePacket::broadcastTile($server, $x, $y);
+        if ($framedPlacement) {
+            // Other vanilla clients run their own placement/framing logic.
+            // Do not overwrite the placer with our provisional base frame.
+            // Exact packet-20 frames, if received later, update the record.
+            $server->broadcastTileChange(
+                self::create($action, $x, $y, $flags, $style),
+                $x, $y, $client
+            );
+        } else {
+            // Ordinary terrain uses authoritative exact square updates.
+            TileSquarePacket::broadcastTile($server, $x, $y);
+        }
 
         if ($dropType !== null) {
             $mining->confirmed(

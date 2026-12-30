@@ -78,11 +78,15 @@ final class TileSquarePacket implements PacketInterface
         return $writer->toPacket(self::PACKET_ID);
     }
 
-    public static function broadcastTile(Server $server, int $x, int $y): void
-    {
+    public static function broadcastTile(
+        Server $server,
+        int $x,
+        int $y,
+        ?ClientSession $source = null
+    ): void {
         $server->broadcastTileChange(
             self::create($x, $y, $server->getWorld()->getTile($x, $y)),
-            $x, $y, null
+            $x, $y, $source
         );
     }
 
@@ -113,8 +117,8 @@ final class TileSquarePacket implements PacketInterface
             return;
         }
 
-        // Parse the entire square first, in column-major order. We only
-        // allow grass stripping and known decoration deletion here.
+        // Parse the entire square first, then apply only supported,
+        // bounded terrain transitions and single-cell framed updates.
         $updates = [];
         try {
             for ($dx = 0; $dx < $width; $dx++) {
@@ -122,7 +126,7 @@ final class TileSquarePacket implements PacketInterface
                     $updates[] = [
                         'x' => $x + $dx,
                         'y' => $y + $dy,
-                        'type' => self::readTileType($reader, $tiles),
+                        'state' => self::readTileState($reader, $tiles),
                     ];
                 }
             }
@@ -138,6 +142,10 @@ final class TileSquarePacket implements PacketInterface
         }
 
         $player = $client->getPlayer();
+        // At most one new single-cell placement per incoming square.
+        // Existing neighboring platforms may still receive frame changes.
+        $newFramedPlacement = false;
+
         foreach ($updates as $update) {
             $tx = $update['x'];
             $ty = $update['y'];
@@ -148,12 +156,30 @@ final class TileSquarePacket implements PacketInterface
             }
 
             $old = $tiles->getTile($tx, $ty)->tileType;
+            $state = $update['state'];
+            $type = $state['type'];
             $substrate = WorldTileRecordEditor::grassSubstrate($old);
-            if ($substrate !== null && $update['type'] === $substrate) {
+
+            if (WorldTileRecordEditor::isSupportedFramedCell($type)
+                && $state['frameX'] !== null && $state['frameY'] !== null
+                && ($old === $type || ($old === null && !$newFramedPlacement))) {
+                if ($tiles->applyFramedCell(
+                    $tx, $ty, $type, $state['frameX'], $state['frameY']
+                )) {
+                    if ($old === null) {
+                        $newFramedPlacement = true;
+                    }
+                    self::broadcastTile($server, $tx, $ty, $client);
+                    if (\TerrariZ\Server\ServerConfig::DEBUG_MODE) {
+                        echo "[TILE] Framed cell {$type} at {$tx}, {$ty} | Frame "
+                            . $state['frameX'] . ', ' . $state['frameY'] . PHP_EOL;
+                    }
+                }
+            } elseif ($substrate !== null && $type === $substrate) {
                 if ($tiles->stripGrass($tx, $ty)) {
                     self::broadcastTile($server, $tx, $ty);
                 }
-            } elseif ($update['type'] === null && WorldTileRecordEditor::isSurfaceDecoration($old)) {
+            } elseif ($type === null && WorldTileRecordEditor::isSurfaceDecoration($old)) {
                 foreach ($tiles->killDecoration($tx, $ty) as $changed) {
                     self::broadcastTile($server, $changed['x'], $changed['y']);
                 }
@@ -161,7 +187,8 @@ final class TileSquarePacket implements PacketInterface
         }
     }
 
-    private static function readTileType(PacketReader $reader, WorldTileStorage $tiles): ?int
+    /** @return array{type:?int, frameX:?int, frameY:?int} */
+    private static function readTileState(PacketReader $reader, WorldTileStorage $tiles): array
     {
         $flags1 = $reader->readByte();
         $flags2 = $reader->readByte();
@@ -178,14 +205,16 @@ final class TileSquarePacket implements PacketInterface
         }
 
         $type = null;
+        $frameX = null;
+        $frameY = null;
         if (($flags1 & 1) !== 0) {
             $type = $reader->readUInt16();
             if (!$tiles->knowsTileType($type)) {
                 throw new RuntimeException('Unknown tile type.');
             }
             if ($tiles->isFrameImportant($type)) {
-                $reader->readInt16();
-                $reader->readInt16();
+                $frameX = $reader->readInt16();
+                $frameY = $reader->readInt16();
             }
         }
         if (($flags1 & 4) !== 0) {
@@ -196,6 +225,6 @@ final class TileSquarePacket implements PacketInterface
             $reader->readByte();
         }
 
-        return $type;
+        return ['type' => $type, 'frameX' => $frameX, 'frameY' => $frameY];
     }
 }

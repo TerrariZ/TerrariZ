@@ -259,6 +259,20 @@ final class WorldTileStorage
         );
     }
 
+    /**
+     * Persist a verified single-cell frame from an inbound tile square.
+     * Never replace an occupied tile of a different type via this path.
+     */
+    public function applyFramedCell(int $x, int $y, int $type, int $frameX, int $frameY): bool
+    {
+        return $this->editRecord(
+            $x, $y,
+            fn (string $record): ?string => WorldTileRecordEditor::editFramedCell(
+                $record, $this->tileFrameImportant, $type, $frameX, $frameY
+            )
+        );
+    }
+
     public function killWall(int $x, int $y): bool
     {
         return $this->editRecord(

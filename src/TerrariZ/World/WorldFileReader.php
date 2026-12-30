@@ -9,10 +9,13 @@ use RuntimeException;
 final class WorldFileReader
 {
     private int $offset = 0;
+    private readonly int $length;
 
     public function __construct(
         private readonly string $data
-    ) {}
+    ) {
+        $this->length = strlen($data);
+    }
 
     public static function fromFile(string $path): self
     {
@@ -34,13 +37,23 @@ final class WorldFileReader
     }
 
     public function readFloat(): float
-{
-    return unpack('g', $this->readBytes(4))[1];
-}
+    {
+        $this->requireBytes(4);
+        $value = unpack('g', $this->data, $this->offset)[1];
+        $this->offset += 4;
+
+        return $value;
+    }
+
     public function readDouble(): float
-{
-    return unpack('e', $this->readBytes(8))[1];
-}
+    {
+        $this->requireBytes(8);
+        $value = unpack('e', $this->data, $this->offset)[1];
+        $this->offset += 8;
+
+        return $value;
+    }
+
     public function readBytes(int $length): string
     {
         $this->requireBytes($length);
@@ -58,7 +71,11 @@ final class WorldFileReader
 
     public function readByte(): int
     {
-        return ord($this->readBytes(1));
+        if ($this->offset >= $this->length) {
+            $this->requireBytes(1);
+        }
+
+        return ord($this->data[$this->offset++]);
     }
 
     public function readBoolean(): bool
@@ -68,7 +85,15 @@ final class WorldFileReader
 
     public function readUInt16(): int
     {
-        return unpack('v', $this->readBytes(2))[1];
+        if ($this->length - $this->offset < 2) {
+            $this->requireBytes(2);
+        }
+
+        $offset = $this->offset;
+        $this->offset += 2;
+
+        return ord($this->data[$offset])
+            | (ord($this->data[$offset + 1]) << 8);
     }
 
     public function readInt16(): int
@@ -82,7 +107,11 @@ final class WorldFileReader
 
     public function readUInt32(): int
     {
-        return unpack('V', $this->readBytes(4))[1];
+        $this->requireBytes(4);
+        $value = unpack('V', $this->data, $this->offset)[1];
+        $this->offset += 4;
+
+        return $value;
     }
 
     public function readInt32(): int
@@ -96,7 +125,12 @@ final class WorldFileReader
 
     public function readInt64(): int
     {
-        return unpack('q', $this->readBytes(8))[1];
+        $this->requireBytes(8);
+        // Preserve the existing reader's 64-bit format.
+        $value = unpack('q', $this->data, $this->offset)[1];
+        $this->offset += 8;
+
+        return $value;
     }
 
     public function readString(): string
@@ -113,12 +147,12 @@ final class WorldFileReader
 
     public function getLength(): int
     {
-        return strlen($this->data);
+        return $this->length;
     }
 
     public function seek(int $offset): void
     {
-        if ($offset < 0 || $offset > $this->getLength()) {
+        if ($offset < 0 || $offset > $this->length) {
             throw new RuntimeException(
                 "Invalid world file offset: {$offset}"
             );
@@ -154,15 +188,13 @@ final class WorldFileReader
 
     private function requireBytes(int $length): void
     {
-        if (
-            $length < 0
-            || $length > $this->getLength() - $this->offset
-        ) {
+        $remaining = $this->length - $this->offset;
+
+        if ($length < 0 || $length > $remaining) {
             throw new RuntimeException(
                 'World file underflow. '
                 . "Requested: {$length}, "
-                . 'Remaining: '
-                . ($this->getLength() - $this->offset)
+                . 'Remaining: ' . $remaining
             );
         }
     }

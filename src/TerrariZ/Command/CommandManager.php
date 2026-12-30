@@ -1,205 +1,190 @@
 <?php
-
 declare(strict_types=1);
 
 namespace TerrariZ\Command;
 
+use InvalidArgumentException;
+use LogicException;
 use RuntimeException;
-use TerrariZ\Item\ItemManager;
+use Throwable;
+use TerrariZ\Event\Player\PlayerCommandEvent;
 use TerrariZ\Network\ClientSession;
-use TerrariZ\NetworkProtocol\DisconnectPacket;
-use TerrariZ\NetworkProtocol\NetModulePacket;
-use TerrariZ\NetworkProtocol\PlayerInventorySlotPacket;
-use TerrariZ\NetworkProtocol\WorldTimePacket;
+use TerrariZ\Permission\Permission;
+use TerrariZ\Plugin\Plugin;
 use TerrariZ\Server\Server;
 
 final class CommandManager
 {
-    public function __construct(private readonly Server $server) {}
+    /** @var array<string,array{command:CommandInterface,owner:?Plugin,permission:string,consoleOnly:bool}> */
+    private array $commands = [];
+    /** @var array<string,string> Alias => canonical name */
+    private array $names = [];
 
-    /**
-     * Local console only. Returns true if shutdown was requested.
-     */
+    public function __construct(private readonly Server $server)
+    {
+        (new BuiltinCommands($server))->register($this);
+    }
+
+    public function registerCommand(CommandInterface $command, ?Plugin $owner = null): void
+    {
+        if ($owner !== null && (!$owner->isEnabled()
+            || $owner->getServer() !== $this->server
+            || $this->server->getPluginManager()->getPlugin($owner->getName()) !== $owner)) {
+            throw new LogicException('Command owner must be an enabled managed plugin.');
+        }
+        $name = CommandLine::name($command->getName());
+        $permission = Permission::normalize($command->getPermission(), false);
+        $names = [$name => true];
+        foreach ($command->getAliases() as $alias) {
+            if (!is_string($alias)) {
+                throw new InvalidArgumentException('Command alias must be a string.');
+            }
+            $alias = CommandLine::name($alias);
+            if (isset($names[$alias])) {
+                throw new InvalidArgumentException("Duplicate command alias: {$alias}");
+            }
+            $names[$alias] = true;
+        }
+        foreach ($names as $label => $_) {
+            if (isset($this->names[$label])) {
+                throw new InvalidArgumentException("Command name already registered: {$label}");
+            }
+        }
+        $this->commands[$name] = [
+            'command' => $command, 'owner' => $owner, 'permission' => $permission,
+            'consoleOnly' => $command->isConsoleOnly(),
+        ];
+        foreach ($names as $label => $_) {
+            $this->names[$label] = $name;
+        }
+    }
+
+    public function getCommand(string $name): ?CommandInterface
+    {
+        $entry = $this->lookup($name);
+        return $entry['command'] ?? null;
+    }
+
+    /** @return array<string,CommandInterface> Only active commands. */
+    public function getCommands(): array
+    {
+        $result = [];
+        foreach ($this->commands as $name => $entry) {
+            if ($entry['owner'] === null || $entry['owner']->isEnabled()) {
+                $result[$name] = $entry['command'];
+            }
+        }
+        return $result;
+    }
+
+    public function canExecute(CommandSender $sender, string $name): bool
+    {
+        $entry = $this->lookup($name);
+        return $entry !== null
+            && (!$entry['consoleOnly'] || $sender instanceof ConsoleCommandSender)
+            && $sender->hasPermission($entry['permission']);
+    }
+
+    /** @internal Called by PluginManager even after failed enable. */
+    public function unregisterPlugin(Plugin $plugin): void
+    {
+        foreach ($this->commands as $name => $entry) {
+            if ($entry['owner'] === $plugin) {
+                unset($this->commands[$name]);
+                foreach ($this->names as $label => $canonical) {
+                    if ($canonical === (string) $name) {
+                        unset($this->names[$label]);
+                    }
+                }
+            }
+        }
+    }
+
+    /** Existing console contract: return true only when stop is requested. */
     public function execute(string $line): bool
     {
-        $line = trim($line);
-
-        if ($line === '' || strlen($line) > 1024
-            || preg_match('/[\x00-\x1F\x7F]/', $line) !== 0) {
+        if (trim($line) === '') {
             return false;
         }
-
-        [$name, $args] = array_pad(explode(' ', $line, 2), 2, '');
-        $args = trim($args);
-
-        switch (strtolower($name)) {
-            case 'plugins':
-    $plugins = $this->server->getPluginManager()->getPlugins();
-    echo "[PLUGIN] " . count($plugins) . " plugin(s)." . PHP_EOL;
-
-    foreach ($plugins as $plugin) {
-        $status = $plugin->isEnabled() ? 'enabled' : 'disabled';
-        echo "  " . $plugin->getName() . " v"
-            . $plugin->getDescription()->version
-            . " ({$status})" . PHP_EOL;
-    }
-    break;
-    
-            case 'help':
-                echo "[COMMAND] help | players | status | say <message>\n"
-                    . "          kick <player> | time <dawn|noon|dusk|midnight>\n"
-                    . "          give <player> <netId> [amount]\n"
-                    . "          drop <player> <netId> [amount] | stop [confirm]\n";
-                break;
-
-            case 'players':
-                $players = $this->server->getOnlinePlayers();
-                echo "[COMMAND] Online players: " . count($players) . "\n";
-                foreach ($players as $slot => $client) {
-                    echo "  #{$slot} " . $client->getPlayer()->getName() . "\n";
-                }
-                break;
-
-            case 'status':
-                echo "[STATUS] Uptime: " . round($this->server->getUptime(), 1) . "s\n";
-                echo "[STATUS] Players: " . count($this->server->getOnlinePlayers()) . "\n";
-                echo "[STATUS] Memory: " . round(memory_get_usage(true) / 1048576, 1) . " MB\n";
-                echo "[STATUS] Modified tiles: " . $this->server->getWorld()->tiles->getModifiedTileCount() . "\n";
-                echo "[STATUS] Active items: " . $this->server->getItemManager()->getCount() . "\n";
-                break;
-
-            case 'say':
-                if ($args === '') {
-                    throw new RuntimeException('Usage: say <message>');
-                }
-$this->server->broadcastToPlayers(
-    NetModulePacket::createChat(
-        NetModulePacket::SERVER_AUTHOR,
-        '[SERVER] ' . $args,
-        255, 85, 255
-    )
-);
-                echo "[SERVER CHAT] {$args}\n";
-                break;
-
-            case 'kick':
-                $client = $this->findPlayer($args);
-                $client->queuePacket(DisconnectPacket::create('Kicked by the server operator.'));
-                $client->closeAfterFlush();
-                echo "[COMMAND] Kicked {$client->getPlayer()->getName()}.\n";
-                break;
-
-            case 'time':
-                $this->setTime($args);
-                break;
-
-            case 'give':
-            case 'drop':
-                $this->issueItem(strtolower($name), $args);
-                break;
-
-            case 'stop':
-                if ($this->server->getWorld()->tiles->getModifiedTileCount() > 0
-                    && strtolower($args) !== 'confirm') {
-                    echo "[WARNING] Terrain edits are not saved. Type stop confirm to discard them and stop.\n";
-                    return false;
-                }
-
-                echo "[COMMAND] Stopping server.\n";
-                return true;
-
-            default:
-                echo "[COMMAND] Unknown command. Type help.\n";
-        }
-
-        return false;
+        $sender = new ConsoleCommandSender($this->server);
+        $this->dispatch($sender, $line);
+        return $sender->isStopRequested();
     }
 
-    private function findPlayer(string $name): ClientSession
+    /** Route a validated in-game slash command, not a console command. */
+    public function dispatchPlayer(ClientSession $client, string $line): void
     {
-        $name = trim($name, " \t\"");
-
-        $matches = [];
-
-        foreach ($this->server->getOnlinePlayers() as $slot => $client) {
-            if ($name === "#{$slot}"
-                || strcasecmp($client->getPlayer()->getName(), $name) === 0) {
-                $matches[] = $client;
-            }
-        }
-
-        if (count($matches) !== 1) {
-            throw new RuntimeException('Player not found or ambiguous. Use players and then #slot.');
-        }
-
-        return $matches[0];
-    }
-
-    private function setTime(string $args): void
-    {
-        [$day, $time] = match (strtolower($args)) {
-            'dawn' => [true, 0.0],
-            'noon' => [true, 27000.0],
-            'dusk' => [false, 0.0],
-            'midnight' => [false, 16200.0],
-            default => throw new RuntimeException('Usage: time <dawn|noon|dusk|midnight>'),
-        };
-
-        $this->server->getWorldClock()->setTime($day, $time);
-        $this->server->broadcastToPlayers(WorldTimePacket::create($day, (int) $time));
-        echo "[COMMAND] World time set to {$args}.\n";
-    }
-
-    private function issueItem(string $command, string $args): void
-    {
-        $parts = array_values(array_filter(
-            str_getcsv($args, ' ', '"', ''),
-            static fn ($part): bool => $part !== null && $part !== ''
-        ));
-
-        if (count($parts) < 2 || count($parts) > 3
-            || !ctype_digit($parts[1])
-            || (isset($parts[2]) && !ctype_digit($parts[2]))) {
-            throw new RuntimeException("Usage: {$command} <player> <netId> [amount]");
-        }
-
-        $client = $this->findPlayer($parts[0]);
-        $player = $client->getPlayer();
-        $type = (int) $parts[1];
-        $stack = isset($parts[2]) ? (int) $parts[2] : 1;
-
-        if (!ItemManager::validStack($type, $stack)) {
-            throw new RuntimeException('Invalid item ID or stack. Only dirt/stone support stacks in this initial registry.');
-        }
-
-        if ($command === 'drop') {
-            if ($this->server->getItemManager()->spawn(
-                $type, $stack,
-                $player->getPositionX(), $player->getPositionY() + 16.0
-            ) === null) {
-                throw new RuntimeException('Unable to spawn the item.');
-            }
+        $sender = new PlayerCommandSender($this->server, $client);
+        if (!$sender->isActive()) {
             return;
         }
+        try {
+            $event = new PlayerCommandEvent($sender->getPlayer(), $client, $line);
+            $this->server->getEventManager()->dispatch($event);
+            if (!$event->isCancelled() && $sender->isActive()) {
+                $this->dispatch($sender, $event->getCommand());
+            }
+        } catch (InvalidArgumentException $error) {
+            $sender->sendMessage($error->getMessage());
+        } catch (Throwable $error) {
+            echo '[COMMAND ERROR] Player command event failed: '
+                . self::safeLog($error->getMessage()) . PHP_EOL;
+            $sender->sendMessage('Command failed.');
+        }
+    }
 
-        // Grant directly into a known empty ordinary inventory slot.
-        // Do not overwrite an occupied slot or guess other item stack limits.
-        for ($slot = 0; $slot < 50; $slot++) {
-            $old = $player->getInventorySlot($slot);
-
-            if ($old === null || $old['stack'] <= 0 || $old['netId'] === 0) {
-                $packet = PlayerInventorySlotPacket::create(
-                    $player->getId(), $slot, $stack, 0, $type, 0
-                );
-                // Queue the authoritative slot update to the recipient first.
-                $client->queuePacket($packet);
-                $player->setInventorySlot($slot, $stack, 0, $type, 0);
-                $this->server->broadcastToPlayers($packet, $client);
-                echo "[COMMAND] Gave {$player->getName()} item {$type} x{$stack}.\n";
+    public function dispatch(CommandSender $sender, string $line): void
+    {
+        if ($sender->getServer() !== $this->server) {
+            throw new LogicException('Command sender belongs to a different server.');
+        }
+        if ($sender instanceof PlayerCommandSender && !$sender->isActive()) {
+            return;
+        }
+        $entry = null;
+        try {
+            [$name, $args] = CommandLine::parse($line, $sender instanceof ConsoleCommandSender ? 1024 : 256);
+            $entry = $this->lookup($name);
+            if ($entry === null) {
+                $sender->sendMessage('Unknown command. Type /help.');
                 return;
             }
+            if (!$this->canExecute($sender, $name)) {
+                $sender->sendMessage('You do not have permission to use this command.');
+                return;
+            }
+            $entry['command']->execute($sender, $args);
+        } catch (InvalidArgumentException | RuntimeException $error) {
+            // Core validation failures are intended as user-facing feedback;
+            // plugin failures should not reveal internal details to players.
+            if ($entry === null || $entry['owner'] === null || $sender instanceof ConsoleCommandSender) {
+                $sender->sendMessage($error->getMessage());
+            } else {
+                echo '[COMMAND ERROR] ' . self::safeLog($error->getMessage()) . PHP_EOL;
+                $sender->sendMessage('Command failed.');
+            }
+        } catch (Throwable $error) {
+            echo '[COMMAND ERROR] ' . self::safeLog($error->getMessage()) . PHP_EOL;
+            $sender->sendMessage('Command failed. Check the server console.');
         }
+    }
 
-        throw new RuntimeException('No empty inventory slot. Use drop instead.');
+    private function lookup(string $name): ?array
+    {
+        $name = CommandLine::name($name);
+        $canonical = $this->names[$name] ?? null;
+        if ($canonical === null) {
+            return null;
+        }
+        $entry = $this->commands[$canonical] ?? null;
+        if ($entry === null || ($entry['owner'] !== null && !$entry['owner']->isEnabled())) {
+            return null;
+        }
+        return $entry;
+    }
+
+    private static function safeLog(string $text): string
+    {
+        return preg_replace('/[\x00-\x1F\x7F]/', '', $text) ?? 'Command failed';
     }
 }
