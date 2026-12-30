@@ -49,10 +49,13 @@ use TerrariZ\World\WorldSectionEncoder;
 
 use TerrariZ\Plugin\PluginManager;
 use TerrariZ\Event\EventManager;
-use TerrariZ\Event\Player\PlayerQuitEvent;
 
+use TerrariZ\Event\Player\PlayerQuitEvent;
+use TerrariZ\Event\Server\ServerStartEvent;
 final class Server
 {
+
+    
     private const SECTION_WIDTH = 200;
     private const SECTION_HEIGHT = 150;
     private const TILE_SIZE = 16;
@@ -108,6 +111,8 @@ $this->pluginManager = new PluginManager(
     \TERRARIZ_ROOT . '/plugins',
     \TERRARIZ_ROOT . '/plugin_data'
 );
+$event = new ServerStartEvent($this);
+$this->getEventManager()->dispatch($event);
         echo "[SERVER] Registered "
             . $this->packetRegistry->count()
             . " packet handlers."

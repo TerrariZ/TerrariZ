@@ -12,7 +12,11 @@ use TerrariZ\Command\ConsoleManager;
 use TerrariZ\NetworkProtocol\PingPacket;
 use TerrariZ\Server\Server;
 use TerrariZ\Server\ServerConfig;
+use TerrariZ\Event\Server\ServerStopEvent;
 use TerrariZ\NetworkProtocol\WorldTimePacket;
+
+use TerrariZ\NetworkProtocol\DisconnectPacket;
+
 
 final class NetworkManager
 {
@@ -714,20 +718,98 @@ echo "[SYNC] Sent world time to client #"
     }
 
     private function shutdown(): void
-    {
-        $this->console?->close();
-        foreach ($this->clients as $client) {
+{
+    echo "[SERVER] Shutting down..." . PHP_EOL;
+
+    // Dispatch the shutdown event.
+    $event = new ServerStopEvent($this->server);
+    $this->server->getEventManager()->dispatch($event);
+
+    $this->console?->close();
+
+    // Stop accepting new connections.
+    if (isset($this->listener)) {
+        socket_close($this->listener);
+    }
+
+    // Queue a disconnect packet for every connected client.
+    foreach ($this->clients as $client) {
+        if ($client->isClosing()) {
+            continue;
+        }
+
+        try {
+            $client->queuePacket(
+                DisconnectPacket::create('Server Stopped')
+            );
+
+            $client->closeAfterFlush();
+
+        } catch (Throwable $exception) {
             $this->disconnectClient(
                 $client,
-                'Server shutdown'
+                'Server Stopped'
             );
         }
+    }
 
-        if (isset($this->listener)) {
-            socket_close($this->listener);
+    echo "[NETWORK] Disconnecting clients..." . PHP_EOL;
+
+    // Allow up to three seconds to transmit queued packets.
+    $deadline = self::now() + 3.0;
+
+    while ($this->clients !== [] && self::now() < $deadline) {
+
+        $read = null;
+        $write = [];
+        $except = null;
+
+        foreach ($this->clients as $client) {
+            if ($client->hasOutgoingData()) {
+                $write[] = $client->getSocket();
+            } else {
+                $this->disconnectClient(
+                    $client,
+                    'Server Stopped'
+                );
+            }
         }
 
-        echo "[NETWORK] Server stopped."
-            . PHP_EOL;
+        if ($write === []) {
+            break;
+        }
+
+        $changed = @socket_select(
+            $read,
+            $write,
+            $except,
+            0,
+            50000
+        );
+
+        if ($changed === false) {
+            break;
+        }
+
+        foreach ($write as $socket) {
+
+            $id = spl_object_id($socket);
+
+            if (isset($this->clients[$id])) {
+                $this->writeClient($this->clients[$id]);
+            }
+        }
     }
+
+    // Force-close any remaining unresponsive connections.
+    foreach ($this->clients as $client) {
+        $this->disconnectClient(
+            $client,
+            'Shutdown timed out'
+        );
+    }
+
+    echo "[NETWORK] All clients disconnected." . PHP_EOL;
+    echo "[NETWORK] Network stopped." . PHP_EOL;
+}
 }
